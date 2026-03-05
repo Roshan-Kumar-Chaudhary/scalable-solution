@@ -1,9 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -13,33 +7,367 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id        Int      @id @default(autoincrement())
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+//
+// Enums
+//
 
-  email String @unique
-  hash  String
-
-  firstName String?
-  lastName  String?
-
-  bookmarks Bookmark[]
-
-  @@map("users")
+enum UserRole {
+  USER
+  ADMIN
+  SUPPORT
 }
 
-model Bookmark {
-  id        Int      @id @default(autoincrement())
+enum Plan { 
+  FREE 
+  PRO 
+  ENTERPRISE
+
+  }
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum JobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum CreditLedgerType {
+  GRANT
+  PURCHASE
+  SUBSCRIPTION
+  RESERVE
+  CAPTURE
+  RELEASE
+  REFUND
+  ADJUSTMENT
+}
+
+enum PaymentProvider {
+  PAYPAL
+  STRIPE
+  KHALTI
+  ESEWA
+}
+
+enum PaymentStatus {
+  REQUIRES_ACTION
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELED
+  REFUNDED
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+}
+
+enum FileKind {
+  DRAWING
+  OUTPUT
+  THUMBNAIL
+}
+
+enum FileStatus {
+  UPLOADING
+  READY
+  DELETED
+}
+
+enum ApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+//
+// Models
+//
+
+model User {
+  id           String     @id @default(uuid())
+  email        String     @unique
+  passwordHash String
+  role         UserRole   @default(USER)
+  status       UserStatus @default(ACTIVE)
+
+  // Cached balance for fast checks (ledger is source of truth)
+  creditBalance Int @default(0)
+  plan Plan @default(FREE) 
+  dailyUsed Int @default(0) 
+  dailyResetAt DateTime @default(now())
+
+  // Stripe optional
+  stripeCustomerId String? @unique
+
+  // Relations
+  jobs           Job[]
+  files          FileObject[]
+  creditLedger   CreditLedgerEntry[]
+  creditReserves CreditReserve[]
+  payments       Payment[]
+  subscriptions  Subscription[]
+  apiKeys        ApiKey[]
+  auditLogs      AuditLog[]
+  refreshTokens  RefreshToken[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  title       String
+  @@index([status])
+  @@index([createdAt])
+}
+
+model ApiKey {
+  id         String       @id @default(uuid())
+  userId     String
+  name       String
+  keyHash    String       @unique
+  status     ApiKeyStatus @default(ACTIVE)
+  lastUsedAt DateTime?
+  createdAt  DateTime     @default(now())
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model FileObject {
+  id     String     @id @default(uuid())
+  userId String
+  kind   FileKind
+  status FileStatus @default(UPLOADING)
+
+  // Storage metadata
+  bucket         String
+  key            String
+  url            String?
+  mimeType       String
+  sizeBytes      BigInt
+  checksumSha256 String?
+
+  // Optional media metadata
+  width      Int?
+  height     Int?
+  durationMs Int?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Job relations (three separate relations to same model)
+  jobAsDrawing Job[] @relation("JobDrawing")
+  jobAsOutput  Job[] @relation("JobOutput")
+
+  @@unique([bucket, key])
+  @@index([userId, kind])
+  @@index([status])
+}
+
+model Job {
+  id     String @id @default(uuid())
+  userId String
+
+  drawingFileId String
+  outputFileId  String?
+
+  status JobStatus @default(QUEUED)
+
+  // Provider metadata
+  providerJobId String? @unique
+  providerName  String  @default("SEEDANCE")
+  providerMeta  Json?
+
+  // Rendering params
+  fps          Int     @default(24)
+  durationMs   Int?
+  prompt       String?
+  seed         Int?
+  stylePreset  String?
+  watermark    Boolean @default(true)
+  motionPreset String  @default("default_5s")
+
+  // Ops
+  attempts     Int       @default(0)
+  maxAttempts  Int       @default(3)
+  errorCode    String?
+  errorMessage String?
+  startedAt    DateTime?
+  finishedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  drawingFile FileObject  @relation("JobDrawing", fields: [drawingFileId], references: [id], onDelete: Restrict)
+  outputFile  FileObject? @relation("JobOutput", fields: [outputFileId], references: [id], onDelete: SetNull)
+
+  // One-to-one inverse side (FK lives on CreditReserve.jobId)
+  creditReserve CreditReserve? @relation("JobReserve")
+
+  // Opposite side for ledger entries referencing jobId
+  ledgerEntries CreditLedgerEntry[]
+
+  @@index([userId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([providerName])
+}
+
+model CreditReserve {
+  id     String  @id @default(uuid())
+  userId String
+  jobId  String? @unique
+
+  credits   Int       @default(1)
+  status    String    @default("RESERVED") // RESERVED | CAPTURED | RELEASED
+  expiresAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // FK owner side for Job<->CreditReserve
+  job Job? @relation("JobReserve", fields: [jobId], references: [id], onDelete: SetNull)
+
+  ledgerEntries CreditLedgerEntry[]
+
+  @@index([userId, status])
+  @@index([expiresAt])
+}
+
+model CreditLedgerEntry {
+  id           String           @id @default(uuid())
+  userId       String
+  type         CreditLedgerType
+  credits      Int // + or -
+  balanceAfter Int // snapshot after applying entry
+  reason       String?
+  meta         Json?
+
+  reserveId String?
+  jobId     String?
+  paymentId String?
+
+  createdAt DateTime @default(now())
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reserve CreditReserve? @relation(fields: [reserveId], references: [id], onDelete: SetNull)
+  job     Job?           @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  payment Payment?       @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+  @@index([reserveId])
+  @@index([jobId])
+  @@index([paymentId])
+}
+
+model Payment {
+  id       String          @id @default(uuid())
+  userId   String
+  provider PaymentProvider @default(STRIPE)
+  status   PaymentStatus   @default(PROCESSING)
+
+  // Stripe identifiers (keep optional for other providers)
+  stripePaymentIntentId   String? @unique
+  stripeCheckoutSessionId String? @unique
+
+  amount         Int
+  currency       String @default("usd")
+  creditsGranted Int    @default(0)
+
   description String?
-  link        String
+  meta        Json?
 
-  userId Int
-  user   User @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  @@map("bookmarks")
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ledgerEntries CreditLedgerEntry[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model Subscription {
+  id       String             @id @default(uuid())
+  userId   String
+  provider PaymentProvider    @default(STRIPE)
+  status   SubscriptionStatus @default(INCOMPLETE)
+
+  stripeSubscriptionId String? @unique
+  stripePriceId        String?
+  stripeProductId      String?
+
+  creditsPerPeriod  Int       @default(0)
+  periodStartsAt    DateTime?
+  periodEndsAt      DateTime?
+  cancelAtPeriodEnd Boolean   @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([status])
+}
+
+model WebhookEvent {
+  id          String          @id @default(uuid())
+  provider    PaymentProvider @default(STRIPE)
+  externalId  String          @unique
+  type        String
+  payload     Json
+  processedAt DateTime?
+  createdAt   DateTime        @default(now())
+
+  @@index([type, createdAt])
+  @@index([processedAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  action    String
+  ip        String?
+  userAgent String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  revokedAt DateTime?
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }

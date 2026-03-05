@@ -1,15 +1,64 @@
+# services:
+#   dev-db:
+#     image: postgres:13
+#     ports:
+#       - '5434:5432'
+#     environment:
+#       POSTGRES_USER: postgres
+#       POSTGRES_PASSWORD: 123
+#       POSTGRES_DB: nest
+#     networks:
+#       - freecodecamp
+
+# networks:
+#   freecodecamp:
+
+version: "3.9"
 
 services:
-  dev-db:
-    image: postgres:13
-    ports:
-      - '5434:5432'
+  db:
+    image: postgres:15
+    container_name: seedance_db
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: 123
-      POSTGRES_DB: nest
+      POSTGRES_DB: seedance_dev
+    ports:
+      - "5544:5432" # ✅ different from company and your old 5434/5435
+    volumes:
+      - seedance-db-data:/var/lib/postgresql/data
     networks:
-      - freecodecamp
+      - seedance_net
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d seedance_dev" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: seedance_redis
+    command: [ "redis-server", "--appendonly", "yes" ]
+    # ✅ Do NOT expose Redis publicly. API/worker talk via docker network.
+    # If you want redis-cli from host, uncomment next lines:
+    ports:
+      - "6389:6379" 
+    volumes:
+      - seedance-redis-data:/data
+    networks:
+      - seedance_net
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
 
 networks:
-  freecodecamp:
+  seedance_net:
+    name: seedance_net
+
+volumes:
+  seedance-db-data:
+  seedance-redis-data:

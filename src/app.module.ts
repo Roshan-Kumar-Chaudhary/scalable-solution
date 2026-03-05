@@ -3,8 +3,13 @@ import { ConfigModule } from '@nestjs/config';
 
 import { AuthModule } from './auth/auth.module';
 import { UserModule } from './user/user.module';
-import { BookmarkModule } from './bookmark/bookmark.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { CloudinaryModule } from './cloudinary/cloudinary.module';
+import { SuperAuthModule } from './super-admin/auth/auth.module';
+import { ArtModule } from './art/art.module';
+import { JobModule } from './job/job.module';
+import { BullBoardModule } from './queue/bull/bullboard.module';
+import { BillingModuleModule } from './billing-module/billing-module.module';
 
 
 @Module({
@@ -12,11 +17,19 @@ import { PrismaModule } from './prisma/prisma.module';
     ConfigModule.forRoot({
       isGlobal:true,
     }),
+    
     AuthModule,
     UserModule,
-    BookmarkModule,
-    PrismaModule
+    PrismaModule,
+    CloudinaryModule,
+    SuperAuthModule,
+    ArtModule,
+    JobModule,
+    BullBoardModule,
+    BillingModuleModule
+    ,
   ],
+  controllers: [],
 
 })
 export class AppModule { }

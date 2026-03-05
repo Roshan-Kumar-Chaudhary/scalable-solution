@@ -1,4 +1,4 @@
-import { IsEmail, isNotEmpty, IsNotEmpty, IsString, isString } from "class-validator";
+import { IsEmail, IsNotEmpty, IsString, MinLength } from "class-validator";
 
 export class AuthDto {
     @IsEmail()
@@ -7,5 +7,7 @@ export class AuthDto {
 
     @IsString()
     @IsNotEmpty()
+    @MinLength(6)
     password:string; 
+
 }

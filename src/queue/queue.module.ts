@@ -1,0 +1,6 @@
+// src/queue/queue.module.ts
+import { Module } from '@nestjs/common';
+
+@Module({
+})
+export class QueueModule {}
