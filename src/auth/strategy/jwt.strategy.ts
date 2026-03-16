@@ -3,31 +3,64 @@ import { PassportStrategy } from '@nestjs/passport';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { UserRole } from "@prisma/client";
-
+import { UserRole, UserStatus } from '@prisma/client';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
-    constructor(config: ConfigService, private prisma: PrismaService) {
-        super({
-            jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-            secretOrKey: config.get('JWT_SECRET')!,
-        });
+  constructor(config: ConfigService, private prisma: PrismaService) {
+    super({
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      secretOrKey: config.get('JWT_SECRET')!,
+    });
+  }
+
+  async validate(payload: {
+    sub: string;
+    email: string;
+    role: UserRole;
+    sid?: string;
+  }) {
+    if (!payload.sid) {
+      throw new UnauthorizedException('Session invalid');
     }
 
-    // This method is called automatically after token validation
-    async validate(payload: { sub: string; email: string; role: UserRole }) {
-        const user = await this.prisma.user.findUnique({
-            where: {
-                id: payload.sub
-            }
-        })
-     if (!user) throw new UnauthorizedException("User not found");
+    const sessionId = this.parseSessionId(payload.sid);
+    const session = await this.prisma.userSession.findFirst({
+      where: {
+        id: sessionId,
+        userId: payload.sub,
+        expiresAt: {
+          gt: new Date(),
+        },
+      },
+    });
 
-
-        // return user
-        const { passwordHash, ...userWithoutHash } = user;
-        return userWithoutHash;
-
+    if (!session) {
+      throw new UnauthorizedException('Session expired or revoked');
     }
+
+    const user = await this.prisma.user.findUnique({
+      where: {
+        id: payload.sub,
+      },
+    });
+
+    if (!user || user.status !== UserStatus.ACTIVE) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    const { passwordHash, ...userWithoutHash } = user;
+    return {
+      ...userWithoutHash,
+      sessionId: session.id.toString(),
+    };
+  }
+
+  private parseSessionId(sessionId: string): bigint {
+    try {
+      return BigInt(sessionId);
+    } catch {
+      throw new UnauthorizedException('Session invalid');
+    }
+  }
 }

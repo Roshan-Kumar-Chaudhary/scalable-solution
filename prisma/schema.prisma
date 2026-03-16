@@ -17,12 +17,11 @@ enum UserRole {
   SUPPORT
 }
 
-enum Plan { 
-  FREE 
-  PRO 
+enum Plan {
+  FREE
+  PRO
   ENTERPRISE
-
-  }
+}
 
 enum UserStatus {
   ACTIVE
@@ -96,18 +95,40 @@ enum ApiKeyStatus {
 // Models
 //
 
-model User {
-  id           String     @id @default(uuid())
-  email        String     @unique
-  passwordHash String
-  role         UserRole   @default(USER)
-  status       UserStatus @default(ACTIVE)
+model Devices {
+  id        String @id @default(uuid())
+  deviceId  String
+  macId     String
+  ipAddress String
 
-  // Cached balance for fast checks (ledger is source of truth)
-  creditBalance Int @default(0)
-  plan Plan @default(FREE) 
-  dailyUsed Int @default(0) 
-  dailyResetAt DateTime @default(now())
+  featureUsage FeatureUsage[]
+}
+
+model FeatureUsage {
+  id        String @id @default(uuid())
+  device_id String
+  art       Int
+  limit     Int
+
+  device Devices @relation(fields: [device_id], references: [id])
+
+  @@index([device_id])
+}
+
+model User {
+  id            String     @id @default(uuid())
+  email         String     @unique
+  passwordHash  String
+  role          UserRole   @default(USER)
+  status        UserStatus @default(ACTIVE)
+  name          String?
+  location      String?
+  latitude      Float?
+  longitude     Float?
+  creditBalance Int        @default(0)
+  plan          Plan       @default(FREE)
+  dailyUsed     Int        @default(0)
+  dailyResetAt  DateTime   @default(now())
 
   // Stripe optional
   stripeCustomerId String? @unique
@@ -123,8 +144,9 @@ model User {
   auditLogs      AuditLog[]
   refreshTokens  RefreshToken[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  userSessions UserSession[]
 
   @@index([status])
   @@index([createdAt])
@@ -370,4 +392,20 @@ model RefreshToken {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+model UserSession {
+  id               BigInt   @id @default(autoincrement())
+  userId           String   @map("user_id")
+  refreshTokenHash String   @map("refresh_token_hash") @db.VarChar(255)
+  ipAddress        String?  @map("ip_address") @db.VarChar(64)
+  userAgent        String?  @map("user_agent") @db.Text
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_sessions")
 }

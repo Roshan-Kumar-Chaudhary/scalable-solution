@@ -32,19 +32,26 @@ export class BillingModuleController {
     // Stripe webhook must NOT be behind JWT
     @Post('webhook')
     async stripeWebhook(
-        @Req() req: Request & { rawBody?: Buffer },
+        @Req() req: Request,
         @Headers('stripe-signature') signature: string,
     ) {
-        // rawBody will be configured in main.ts (next step)
-        const rawBody = (req as any).rawBody as Buffer;
+        const rawBody = req.body as Buffer;
+
+        if (!rawBody) {
+            throw new Error('Missing raw body');
+        }
+
+        if (!signature) {
+            throw new Error('Missing stripe-signature header');
+        }
+
         return this.webhookService.handleStripeWebhook(rawBody, signature);
     }
-
     // billin/me
-  @Get('me')
-  @UseGuards(JwtGuard)
-  async me(@GetUser() user: any) {
-    return this.subscriptionService.getMyBillingInfo(user.id);
-  }
+    @Get('me')
+    @UseGuards(JwtGuard)
+    async me(@GetUser() user: any) {
+        return this.subscriptionService.getMyBillingInfo(user.id);
+    }
 
 }

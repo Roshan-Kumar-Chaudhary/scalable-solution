@@ -4,6 +4,7 @@ import { JwtGuard } from 'src/auth/guard/jwt.guard';
 import { ArtUploadInterceptor } from 'src/common/art-upload.interceptors';
 import { UserRole, User } from '@prisma/client';
 import { ArtService } from './art.service';
+import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
 
 @Controller('art')
 export class ArtController {
@@ -20,6 +21,22 @@ export class ArtController {
 
         return this.artService.createArtWithMedia(user.id, file)
     }
+
+
+
+
+
+    // @Post('anauthorized-create')
+    // @UseInterceptors(ArtUploadInterceptor())
+    // @UseGuards(JwtGuard)
+    // async UnAuthorizedcreate(
+    //     @UploadedFile() file: Express.MulterS3.File,
+    //     @Body() dto:UnAuthorizedArtsDTO
+
+    // ) {
+
+    //     return this.artService.UnAuthorizedcreate(file,dto)
+    // }
 
 
 }

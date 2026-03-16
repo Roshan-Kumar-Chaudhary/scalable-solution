@@ -1,53 +1,4 @@
-// import { Injectable, BadRequestException } from '@nestjs/common';
-// import { PrismaService } from 'src/prisma/prisma.service';
-// import { StripeServiceService } from '../stripe-service/stripe-service.service';
-// import { Plan } from '@prisma/client';
 
-// @Injectable()
-// export class SubscriptionService {
-//   constructor(
-//     private prisma: PrismaService,
-//     private stripeService: StripeServiceService,
-//   ) {}
-
-//   async createCheckoutSession(userId: string) {
-//     const user = await this.prisma.user.findUnique({
-//       where: { id: userId },
-//       select: { email: true, stripeCustomerId: true, plan: true },
-//     });
-//     if (!user) throw new BadRequestException('User not found');
-
-//     // If already PRO, you can just return
-//     if (user.plan === Plan.PRO || user.plan === Plan.ENTERPRISE) {
-//       return { url: null, alreadyPro: true };
-//     }
-
-//     const stripe = this.stripeService.client;
-
-//     const session = await stripe.checkout.sessions.create({
-//       mode: 'subscription',
-//       success_url: `${process.env.APP_URL}/billing/success`,
-//       cancel_url: `${process.env.APP_URL}/billing/cancel`,
-//       customer: user.stripeCustomerId ?? undefined,
-//       customer_email: user.stripeCustomerId ? undefined : user.email,
-//       line_items: [
-//         { price: process.env.STRIPE_PRICE_ID_PRO_MONTHLY!, quantity: 1 },
-//       ],
-//       metadata: { userId }, 
-//     });
-
-//     // Save customer id on first checkout (sometimes session.customer is null until completed,
-//     // but often it exists immediately)
-//     if (session.customer && !user.stripeCustomerId) {
-//       await this.prisma.user.update({
-//         where: { id: userId },
-//         data: { stripeCustomerId: String(session.customer) },
-//       });
-//     }
-
-//     return { url: session.url };
-//   }
-// }
 
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -149,7 +100,7 @@ export class SubscriptionService {
         });
 
         // Free quota info
-        const DAILY_FREE_LIMIT = 5;
+        const DAILY_FREE_LIMIT = 7;
         const todayUtc = this.startOfTodayUtc();
         const dailyUsedToday = user.dailyResetAt < todayUtc ? 0 : user.dailyUsed;
 
