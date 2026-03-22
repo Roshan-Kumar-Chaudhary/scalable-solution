@@ -105,16 +105,6 @@ jobs:
           script: |
             set -eu
 
-            if [ -z "${{ secrets.POSTGRES_PASSWORD }}" ]; then
-              echo "POSTGRES_PASSWORD secret is required" >&2
-              exit 1
-            fi
-
-            if [ -z "${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}" ]; then
-              echo "FIREBASE_SERVICE_ACCOUNT_JSON secret is required" >&2
-              exit 1
-            fi
-
             if ! command -v docker >/dev/null 2>&1; then
               echo "Docker is not installed on the Droplet" >&2
               exit 1
@@ -154,6 +144,16 @@ jobs:
             cat > deploy/digitalocean/secrets/firebase-key.json <<'EOF'
             ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
             EOF
+
+            if ! grep -Eq '^POSTGRES_PASSWORD=.+$' deploy/digitalocean/.env; then
+              echo "POSTGRES_PASSWORD secret is missing or empty" >&2
+              exit 1
+            fi
+
+            if [ ! -s deploy/digitalocean/secrets/firebase-key.json ]; then
+              echo "FIREBASE_SERVICE_ACCOUNT_JSON secret is missing or empty" >&2
+              exit 1
+            fi
 
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --build --remove-orphans
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps

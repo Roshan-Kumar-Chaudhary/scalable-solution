@@ -1,7 +1,7 @@
 x-app-service: &app-service
   build:
     context: ../..
-    dockerfile: ../../Dockerfile
+    dockerfile: Dockerfile
   image: nestjs-tutorial-app:latest
   env_file:
     - ./.env
