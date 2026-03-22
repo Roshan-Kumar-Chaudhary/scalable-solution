@@ -1,17 +1,3 @@
-# services:
-#   dev-db:
-#     image: postgres:13
-#     ports:
-#       - '5434:5432'
-#     environment:
-#       POSTGRES_USER: postgres
-#       POSTGRES_PASSWORD: 123
-#       POSTGRES_DB: nest
-#     networks:
-#       - freecodecamp
-
-# networks:
-#   freecodecamp:
 
 version: "3.9"
 
@@ -24,7 +10,7 @@ services:
       POSTGRES_PASSWORD: 123
       POSTGRES_DB: seedance_dev
     ports:
-      - "5544:5432" # ✅ different from company and your old 5434/5435
+      - "5544:5432" 
     volumes:
       - seedance-db-data:/var/lib/postgresql/data
     networks:

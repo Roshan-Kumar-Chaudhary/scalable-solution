@@ -1,0 +1,90 @@
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: nestjs_tutorial_db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nestjs_tutorial}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - app_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: nestjs_tutorial_redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - app_net
+
+  api:
+    image: ${IMAGE_NAME}:${IMAGE_TAG}
+    container_name: nestjs_tutorial_api
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3333
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-nestjs_tutorial}?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      FIREBASE_SERVICE_ACCOUNT_PATH: /app/secrets/firebase-key.json
+    command: sh -c "npx prisma migrate deploy && node dist/main.js"
+    ports:
+      - "${APP_PORT:-3333}:3333"
+    volumes:
+      - ./secrets/firebase-key.json:/app/secrets/firebase-key.json:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app_net
+
+  worker:
+    image: ${IMAGE_NAME}:${IMAGE_TAG}
+    container_name: nestjs_tutorial_worker
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-nestjs_tutorial}?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      FIREBASE_SERVICE_ACCOUNT_PATH: /app/secrets/firebase-key.json
+    command: node dist/queue/animation.worker.js
+    volumes:
+      - ./secrets/firebase-key.json:/app/secrets/firebase-key.json:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app_net
+
+networks:
+  app_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
