@@ -67,40 +67,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install doctl
-        uses: digitalocean/action-doctl@v2
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-
-      - name: Compute image name
-        id: image
-        shell: bash
-        run: |
-          repo_name="${GITHUB_REPOSITORY##*/}"
-          repo_name="${repo_name,,}"
-          echo "repository=${repo_name}" >> "$GITHUB_OUTPUT"
-          echo "name=registry.digitalocean.com/${{ secrets.DIGITALOCEAN_REGISTRY_NAME }}/${repo_name}" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to DigitalOcean Container Registry
-        run: doctl registry login --expiry-seconds 1200
-
-      - name: Build and push application image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          pull: true
-          platforms: linux/amd64
-          tags: |
-            ${{ steps.image.outputs.name }}:latest
-            ${{ steps.image.outputs.name }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
       - name: Prepare remote directory
         uses: appleboy/ssh-action@v1
         with:
@@ -112,9 +78,9 @@ jobs:
           command_timeout: 30m
           script: |
             set -eu
-            mkdir -p "${{ env.REMOTE_APP_DIR }}/secrets"
+            mkdir -p "${{ env.REMOTE_APP_DIR }}"
 
-      - name: Upload Docker Compose file
+      - name: Upload application bundle
         uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.DIGITALOCEAN_HOST }}
@@ -122,10 +88,10 @@ jobs:
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
           fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
-          source: deploy/digitalocean/docker-compose.yml
+          source: "Dockerfile,.dockerignore,package.json,package-lock.json,nest-cli.json,tsconfig.json,tsconfig.build.json,src,prisma,deploy/digitalocean/docker-compose.yml"
           target: ${{ env.REMOTE_APP_DIR }}
-          strip_components: 2
           overwrite: true
+          rm: true
 
       - name: Deploy release
         uses: appleboy/ssh-action@v1
@@ -149,11 +115,21 @@ jobs:
               exit 1
             fi
 
+            if ! command -v docker >/dev/null 2>&1; then
+              echo "Docker is not installed on the Droplet" >&2
+              exit 1
+            fi
+
+            if ! docker compose version >/dev/null 2>&1; then
+              echo "Docker Compose plugin is not installed on the Droplet" >&2
+              exit 1
+            fi
+
             cd "${{ env.REMOTE_APP_DIR }}"
 
-            cat > .env <<'EOF'
-            IMAGE_NAME=${{ steps.image.outputs.name }}
-            IMAGE_TAG=${{ github.sha }}
+            mkdir -p deploy/digitalocean/secrets
+
+            cat > deploy/digitalocean/.env <<'EOF'
             APP_PORT=${{ secrets.APP_PORT }}
             POSTGRES_DB=${{ secrets.POSTGRES_DB }}
             POSTGRES_USER=${{ secrets.POSTGRES_USER }}
@@ -175,11 +151,9 @@ jobs:
             SEEDANCE_PROMPT=${{ secrets.SEEDANCE_PROMPT }}
             EOF
 
-            cat > secrets/firebase-key.json <<'EOF'
+            cat > deploy/digitalocean/secrets/firebase-key.json <<'EOF'
             ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
             EOF
 
-            printf '%s' '${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}' | docker login registry.digitalocean.com -u '${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}' --password-stdin
-            docker compose -f docker-compose.yml pull api worker
-            docker compose -f docker-compose.yml up -d --remove-orphans
-            docker compose -f docker-compose.yml ps
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --build --remove-orphans
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps

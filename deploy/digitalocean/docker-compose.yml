@@ -1,3 +1,21 @@
+x-app-service: &app-service
+  build:
+    context: ../..
+    dockerfile: ../../Dockerfile
+  image: nestjs-tutorial-app:latest
+  env_file:
+    - ./.env
+  volumes:
+    - ./secrets/firebase-key.json:/app/secrets/firebase-key.json:ro
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  networks:
+    - app_net
+
 services:
   db:
     image: postgres:15-alpine
@@ -33,10 +51,8 @@ services:
       - app_net
 
   api:
-    image: ${IMAGE_NAME}:${IMAGE_TAG}
+    <<: *app-service
     container_name: nestjs_tutorial_api
-    env_file:
-      - .env
     environment:
       NODE_ENV: production
       PORT: 3333
@@ -47,22 +63,10 @@ services:
     command: sh -c "npx prisma migrate deploy && node dist/main.js"
     ports:
       - "${APP_PORT:-3333}:3333"
-    volumes:
-      - ./secrets/firebase-key.json:/app/secrets/firebase-key.json:ro
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - app_net
 
   worker:
-    image: ${IMAGE_NAME}:${IMAGE_TAG}
+    <<: *app-service
     container_name: nestjs_tutorial_worker
-    env_file:
-      - .env
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-nestjs_tutorial}?schema=public
@@ -70,16 +74,6 @@ services:
       REDIS_PORT: 6379
       FIREBASE_SERVICE_ACCOUNT_PATH: /app/secrets/firebase-key.json
     command: node dist/queue/animation.worker.js
-    volumes:
-      - ./secrets/firebase-key.json:/app/secrets/firebase-key.json:ro
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - app_net
 
 networks:
   app_net:
