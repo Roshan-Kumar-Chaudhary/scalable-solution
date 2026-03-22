@@ -1,11 +1,18 @@
 
 // art.service.ts
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
 import { animationQueue } from 'src/queue/animation.queue';
 import { Plan } from '@prisma/client';
 import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
+import { callSeedance, SeedanceApiError } from 'src/seedance/seedance.client';
 
 @Injectable()
 export class ArtService {
@@ -78,50 +85,57 @@ export class ArtService {
     if (!file.mimetype.startsWith('image/')) {
       throw new BadRequestException('Only image uploads are allowed');
     }
+    if (!file.buffer) {
+      throw new BadRequestException('File buffer is missing');
+    }
 
-    // ✅ Run quota + job creation in one transaction to avoid race conditions
-    const result = await this.prisma.$transaction(async (tx) => {
-      // 0) enforce daily quota
-      await this.enforceDailyQuota(tx as any, userId);
-
-      // 1) upload drawing image to Cloudinary (outside DB but inside request flow)
-      const uploaded = await this.cloudinary.uploadBuffer({
-        buffer: file.buffer,
-        folder: 'drawings',
-        resource_type: 'image',
-      });
-
-      // 2) create FileObject (DRAWING)
-      const drawing = await tx.fileObject.create({
-        data: {
-          userId,
-          kind: 'DRAWING',
-          status: 'READY',
-          bucket: 'cloudinary',
-          key: uploaded.publicId,
-          url: uploaded.secureUrl,
-          mimeType: file.mimetype,
-          sizeBytes: BigInt(uploaded.bytes),
-        },
-      });
-
-      // 3) create Job (QUEUED)
-      const job = await tx.job.create({
-        data: {
-          userId,
-          drawingFileId: drawing.id,
-          status: 'QUEUED',
-          providerName: 'SEEDANCE',
-          motionPreset: 'default_5s',
-          durationMs: 6000,
-          fps: 24,
-          watermark: true,
-        },
-        select: { id: true, status: true },
-      });
-
-      return job;
+    // Upload first so the DB transaction stays short and does not expire.
+    const uploaded = await this.cloudinary.uploadBuffer({
+      buffer: file.buffer,
+      folder: 'drawings',
+      resource_type: 'image',
     });
+
+    let result: { id: string; status: string };
+
+    try {
+      // Keep only quota checks and DB writes inside the transaction.
+      result = await this.prisma.$transaction(async (tx) => {
+        await this.enforceDailyQuota(tx as any, userId);
+
+        const drawing = await tx.fileObject.create({
+          data: {
+            userId,
+            kind: 'DRAWING',
+            status: 'READY',
+            bucket: 'cloudinary',
+            key: uploaded.publicId,
+            url: uploaded.secureUrl,
+            mimeType: file.mimetype,
+            sizeBytes: BigInt(uploaded.bytes),
+          },
+        });
+
+        return tx.job.create({
+          data: {
+            userId,
+            drawingFileId: drawing.id,
+            status: 'QUEUED',
+            providerName: 'SEEDANCE',
+            motionPreset: 'default_5s',
+            durationMs: 6000,
+            fps: 24,
+            watermark: true,
+          },
+          select: { id: true, status: true },
+        });
+      });
+    } catch (error) {
+      await this.cloudinary.destroyAsset(uploaded.publicId, 'image').catch(() => {
+        // Best-effort cleanup; preserve the original database error.
+      });
+      throw error;
+    }
 
     // 4) push to BullMQ (outside transaction is OK)
     await animationQueue.add(
@@ -133,153 +147,170 @@ export class ArtService {
     return { jobId: result.id, status: result.status };
   }
 
-  // async UnAuthorizedcreate(
-  //   file: Express.Multer.File,
-  //   dto: UnAuthorizedArtsDTO,
-  // ) {
-  //   if (!file) {
-  //     throw new BadRequestException('No image provided');
-  //   }
+  async UnAuthorizedcreate(
+    file: Express.Multer.File,
+    dto: UnAuthorizedArtsDTO,
+  ) {
+    this.validateImageFile(file);
 
-  //   if (!file.mimetype?.startsWith('image/')) {
-  //     throw new BadRequestException('Only image uploads are allowed');
-  //   }
+    const reservation = await this.reserveAnonymousAttempt(dto);
 
-  //   // Important:
-  //   // file.buffer is available only when using memory storage.
-  //   // If you are using multer-s3, this will fail.
-  //   if (!file.buffer) {
-  //     throw new BadRequestException(
-  //       'File buffer is missing. Use memory storage or change upload logic.',
-  //     );
-  //   }
+    try {
+      const { taskId, videoUrl } = await callSeedance({
+        imageUrl: this.buildDataUrl(file),
+        durationMs: 6000,
+        model:
+          process.env.SEEDANCE_GUEST_MODEL || 'seedance-1-0-lite-i2v-250428',
+      });
 
-  //   const result = await this.prisma.$transaction(async (tx) => {
-  //     // 1) Find device by dto.DeviceId
-  //     const device = await tx.devices.findFirst({
-  //       where: {
-  //         deviceId: dto.DeviceId,
-  //       },
-  //       select: {
-  //         id: true,
-  //         deviceId: true,
-  //         macId: true,
-  //         ipAddress: true,
-  //       },
-  //     });
+      return {
+        taskId,
+        status: 'COMPLETED',
+        videoUrl,
+        guest: true,
+        persisted: false,
+      };
+    } catch (error) {
+      await this.releaseAnonymousAttempt(reservation.usageId);
+      throw this.toGuestGenerationException(error);
+    }
+  }
 
-  //     if (!device) {
-  //       throw new NotFoundException('Device not found');
-  //     }
+  private validateImageFile(file: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException('No image provided');
+    }
 
-  //     // 2) Optional validation: ensure request matches stored device info
-  //     // if (device.macId !== dto.MacAddress) {
-  //     //   throw new BadRequestException('Mac address does not match device');
-  //     // }
+    if (!file.mimetype?.startsWith('image/')) {
+      throw new BadRequestException('Only image uploads are allowed');
+    }
 
-  //     // if (device.ipAddress !== dto.IpAddress) {
-  //     //   throw new BadRequestException('IP address does not match device');
-  //     // }
+    if (!file.buffer) {
+      throw new BadRequestException('File buffer is missing');
+    }
+  }
 
-  //     // 3) Enforce usage quota
-  //     await this.enforceUnAuthorizedDailyQuota(tx as any, device.id);
+  private buildDataUrl(file: Express.Multer.File): string {
+    return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+  }
 
-  //     // 4) Upload image to Cloudinary
-  //     const uploaded = await this.cloudinary.uploadBuffer({
-  //       buffer: file.buffer,
-  //       folder: 'drawings',
-  //       resource_type: 'image',
-  //     });
+  private async reserveAnonymousAttempt(dto: UnAuthorizedArtsDTO) {
+    return this.prisma.$transaction(async (tx) => {
+      let device = await tx.devices.findFirst({
+        where: {
+          deviceId: dto.DeviceId,
+        },
+        select: {
+          id: true,
+          deviceId: true,
+          macId: true,
+          ipAddress: true,
+        },
+      });
 
-  //     // 5) Create FileObject
-  //     // Adjust fields here if your FileObject schema is different
-  //     const drawing = await tx.fileObject.create({
-  //       data: {
-  //         kind: 'DRAWING',
-  //         status: 'READY',
-  //         bucket: 'cloudinary',
-  //         key: uploaded.publicId,
-  //         url: uploaded.secureUrl,
-  //         mimeType: file.mimetype,
-  //         sizeBytes: BigInt(uploaded.bytes),
-  //         // add device relation here if your schema supports it
-  //         // deviceId: device.id,
-  //       },
-  //     });
+      if (!device) {
+        device = await tx.devices.create({
+          data: {
+            deviceId: dto.DeviceId,
+            macId: dto.MacAddress,
+            ipAddress: dto.IpAddress,
+          },
+          select: {
+            id: true,
+            deviceId: true,
+            macId: true,
+            ipAddress: true,
+          },
+        });
+      }
 
-  //     // 6) Create Job
-  //     // Adjust fields here if your Job schema is different
-  //     const job = await tx.job.create({
-  //       data: {
-  //         drawingFileId: drawing.id,
-  //         status: 'QUEUED',
-  //         providerName: 'SEEDANCE',
-  //         motionPreset: 'default_5s',
-  //         durationMs: 6000,
-  //         fps: 24,
-  //         watermark: true,
-  //         // add device relation here if your schema supports it
-  //         // deviceId: device.id,
-  //       },
-  //       select: {
-  //         id: true,
-  //         status: true,
-  //       },
-  //     });
+      if (device.macId !== dto.MacAddress || device.ipAddress !== dto.IpAddress) {
+        throw new ForbiddenException('Device details do not match');
+      }
 
-  //     return job;
-  //   });
+      let usage = await tx.featureUsage.findFirst({
+        where: {
+          device_id: device.id,
+        },
+        select: {
+          id: true,
+          art: true,
+          limit: true,
+        },
+      });
 
-  //   // 7) Push to queue outside transaction
-  //   await animationQueue.add(
-  //     'generate',
-  //     { jobId: result.id },
-  //     {
-  //       attempts: 3,
-  //       backoff: { type: 'exponential', delay: 5000 },
-  //     },
-  //   );
+      if (!usage) {
+        usage = await tx.featureUsage.create({
+          data: {
+            device_id: device.id,
+            art: 0,
+            limit: 1,
+          },
+          select: {
+            id: true,
+            art: true,
+            limit: true,
+          },
+        });
+      }
 
-  //   return {
-  //     jobId: result.id,
-  //     status: result.status,
-  //   };
-  // }
+      const reserved = await tx.featureUsage.updateMany({
+        where: {
+          id: usage.id,
+          art: {
+            lt: usage.limit,
+          },
+        },
+        data: {
+          art: {
+            increment: 1,
+          },
+        },
+      });
 
-  // private async enforceUnAuthorizedDailyQuota(
-  //   tx: PrismaService,
-  //   deviceId: string,
-  // ) {
-  //   const usage = await tx.featureUsage.findFirst({
-  //     where: {
-  //       device_id: deviceId,
-  //     },
-  //     select: {
-  //       id: true,
-  //       art: true,
-  //       limit: true,
-  //     },
-  //   });
+      if (reserved.count === 0) {
+        throw new ForbiddenException(
+          'Free guest animation already used. Please log in to continue.',
+        );
+      }
 
-  //   if (!usage) {
-  //     throw new BadRequestException('Feature usage record not found');
-  //   }
+      return {
+        deviceId: device.id,
+        usageId: usage.id,
+      };
+    });
+  }
 
-  //   if (usage.art >= usage.limit) {
-  //     throw new BadRequestException(
-  //       `Daily free limit reached (${usage.limit}/day).`,
-  //     );
-  //   }
+  private async releaseAnonymousAttempt(usageId: string) {
+    await this.prisma.featureUsage.updateMany({
+      where: {
+        id: usageId,
+        art: {
+          gt: 0,
+        },
+      },
+      data: {
+        art: {
+          decrement: 1,
+        },
+      },
+    });
+  }
 
-  //   await tx.featureUsage.update({
-  //     where: {
-  //       id: usage.id,
-  //     },
-  //     data: {
-  //       art: {
-  //         increment: 1,
-  //       },
-  //     },
-  //   });
-  // }
+  private toGuestGenerationException(error: unknown) {
+    if (error instanceof SeedanceApiError) {
+      if (error.code === 'ModelNotOpen') {
+        const guestModel =
+          process.env.SEEDANCE_GUEST_MODEL || 'seedance-1-0-lite-i2v-250428';
+
+        return new ServiceUnavailableException(
+          `Guest animation model "${guestModel}" is not activated in BytePlus Ark Console.`,
+        );
+      }
+
+      return new BadGatewayException(error.message);
+    }
+
+    return error;
+  }
 }

@@ -118,10 +118,12 @@ model FeatureUsage {
 model User {
   id            String     @id @default(uuid())
   email         String     @unique
-  passwordHash  String
+  passwordHash  String?
+  firebaseUid   String?    @unique
   role          UserRole   @default(USER)
   status        UserStatus @default(ACTIVE)
   name          String?
+  avatarUrl     String?
   location      String?
   latitude      Float?
   longitude     Float?

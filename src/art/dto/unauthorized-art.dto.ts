@@ -1,12 +1,15 @@
-import { IsString } from "class-validator";
+import { IsNotEmpty, IsString } from 'class-validator';
 
-export class UnAuthorizedArtsDTO{
-    @IsString()
-    DeviceId:string
+export class UnAuthorizedArtsDTO {
+  @IsString()
+  @IsNotEmpty()
+  DeviceId: string;
 
-    @IsString()
-    MacAddress:string
+  @IsString()
+  @IsNotEmpty()
+  MacAddress: string;
 
-    @IsString()
-    IpAddress:string
+  @IsString()
+  @IsNotEmpty()
+  IpAddress: string;
 }

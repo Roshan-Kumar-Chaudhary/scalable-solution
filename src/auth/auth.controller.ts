@@ -7,7 +7,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { AuthDto } from './dto';
+import { AuthDto, GoogleAuthDto } from './dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { GetUser } from './decorator';
 import { JwtGuard } from './guard';
@@ -29,6 +29,13 @@ export class AuthController {
   }
 
   @HttpCode(HttpStatus.OK)
+  @Post('google')
+  google(@Body() dto: GoogleAuthDto) {
+    console.log(dto.id_token);
+    return this.authService.googleSignin(dto);
+  }
+
+  @HttpCode(HttpStatus.OK)
   @Post('refresh')
   refresh(@Body() dto: RefreshTokenDto) {
     return this.authService.refreshTokenFromRawToken(dto.refresh_token);
@@ -41,8 +48,4 @@ export class AuthController {
     return this.authService.logout(user.id, user.sessionId);
   }
 
-
-  
-
-  
 }

@@ -41,6 +41,8 @@ lerna-debug.log*
 .env.test.local
 .env.production.local
 .env.local
+firebase-key.json
+src/firebase-key.json
 
 # temp directory
 .temp

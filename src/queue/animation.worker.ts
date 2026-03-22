@@ -158,178 +158,13 @@ import { PrismaClient } from '@prisma/client';
 import axios from 'axios';
 import { redisConfig } from '../redis/redis.connection';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { callSeedance } from '../seedance/seedance.client';
 
 const prisma = new PrismaClient();
 const cloudinary = new CloudinaryService();
 
 const QUEUE_NAME = 'seedance-animation';
 const REDIS_PREFIX = 'seedance_app';
-
-const SEEDANCE_API_URL = process.env.SEEDANCE_API_URL;
-const SEEDANCE_API_KEY = process.env.SEEDANCE_API_KEY;
-const SEEDANCE_MODEL =
-  process.env.SEEDANCE_MODEL || 'seedance-1-0-pro-fast-251015';
-
-if (!SEEDANCE_API_URL) {
-  throw new Error('SEEDANCE_API_URL is missing');
-}
-if (!SEEDANCE_API_KEY) {
-  throw new Error('SEEDANCE_API_KEY is missing');
-}
-
-type CreateTaskResponse = {
-  id: string;
-};
-
-type QueryTaskResponse = {
-  id: string;
-  status?: string;
-  state?: string;
-  content?: {
-    video_url?: string;
-  };
-  video_url?: string;
-  error?: unknown;
-};
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function buildQueryTaskUrl(taskId: string) {
-  return `${SEEDANCE_API_URL}/${taskId}`;
-}
-
-function normalizeStatus(data: QueryTaskResponse): string {
-  return (data.status || data.state || '').toUpperCase();
-}
-
-function extractVideoUrl(data: QueryTaskResponse): string | null {
-  return data.content?.video_url || data.video_url || null;
-}
-
-async function createSeedanceTask(params: {
-  imageUrl: string;
-  durationMs: number;
-  prompt: string;
-}) {
-  const durationSeconds = Math.max(
-    4,
-    Math.min(12, Math.round(params.durationMs / 1000)),
-  );
-
-  const payload = {
-    model: SEEDANCE_MODEL,
-    content: [
-      {
-        type: 'text',
-        text: params.prompt,
-      },
-      {
-        type: 'image_url',
-        image_url: {
-          url: params.imageUrl,
-        },
-      },
-    ],
-    duration: durationSeconds,
-    resolution: '480p',
-    ratio: '16:9',
-    watermark: true,
-  };
-
-  console.log('[worker] create task payload:', JSON.stringify(payload, null, 2));
-
-  const res = await axios.post<CreateTaskResponse>(SEEDANCE_API_URL!, payload, {
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${SEEDANCE_API_KEY}`,
-    },
-    timeout: 120000,
-  });
-
-  if (!res.data?.id) {
-    throw new Error(
-      `Seedance create task did not return id. Got: ${JSON.stringify(res.data)}`,
-    );
-  }
-
-  return res.data.id;
-}
-
-async function waitForSeedanceVideo(taskId: string) {
-  const maxAttempts = 60; // ~10 minutes if polling every 10s
-  const pollIntervalMs = 10000;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const queryUrl = buildQueryTaskUrl(taskId);
-
-    const res = await axios.get<QueryTaskResponse>(queryUrl, {
-      headers: {
-        Authorization: `Bearer ${SEEDANCE_API_KEY}`,
-      },
-      timeout: 120000,
-    });
-
-    const data = res.data;
-    const status = normalizeStatus(data);
-    const videoUrl = extractVideoUrl(data);
-
-    console.log(
-      `[worker] poll taskId=${taskId} attempt=${attempt} status=${status} videoUrl=${videoUrl ?? 'null'}`,
-    );
-
-    if (
-      status === 'SUCCEEDED' ||
-      status === 'SUCCESS' ||
-      (videoUrl && !['FAILED', 'ERROR', 'EXPIRED'].includes(status))
-    ) {
-      if (!videoUrl) {
-        throw new Error(
-          `Seedance task succeeded but no video_url found. Got: ${JSON.stringify(data)}`,
-        );
-      }
-      return videoUrl;
-    }
-
-    if (
-      status === 'FAILED' ||
-      status === 'ERROR' ||
-      status === 'EXPIRED' ||
-      status === 'CANCELLED'
-    ) {
-      throw new Error(
-        `Seedance task failed. taskId=${taskId}, response=${JSON.stringify(data)}`,
-      );
-    }
-
-    await sleep(pollIntervalMs);
-  }
-
-  throw new Error(`Seedance task timed out after polling. taskId=${taskId}`);
-}
-
-async function callSeedance(params: {
-  imageUrl: string;
-  durationMs: number;
-  preset: string;
-}) {
-  const prompt =
-    process.env.SEEDANCE_PROMPT ||
-    'Create a 5-second animation of a given art. The art should have smooth movements and the background should be vibrant and lively.';
-
-  const taskId = await createSeedanceTask({
-    imageUrl: params.imageUrl,
-    durationMs: params.durationMs,
-    prompt,
-  });
-
-  console.log(`[worker] seedance task created taskId=${taskId}`);
-
-  const videoUrl = await waitForSeedanceVideo(taskId);
-
-  return videoUrl;
-}
 
 async function processor(bullJob: Job) {
   const { jobId } = bullJob.data as { jobId: string };
@@ -357,11 +192,12 @@ async function processor(bullJob: Job) {
   try {
     console.log(`[worker] calling seedance for jobId=${jobId}`);
 
-    const seedanceVideoUrl = await callSeedance({
+    const { taskId, videoUrl: seedanceVideoUrl } = await callSeedance({
       imageUrl: dbJob.drawingFile.url,
       durationMs: dbJob.durationMs ?? 6000,
-      preset: dbJob.motionPreset ?? 'default_5s',
     });
+
+    console.log(`[worker] seedance task created taskId=${taskId}`);
 
     console.log(
       `[worker] seedance returned video url for jobId=${jobId}: ${seedanceVideoUrl}`,

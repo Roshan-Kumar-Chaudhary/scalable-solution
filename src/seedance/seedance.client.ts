@@ -1,0 +1,222 @@
+import axios from 'axios';
+
+type CreateTaskResponse = {
+  id: string;
+};
+
+type QueryTaskResponse = {
+  id: string;
+  status?: string;
+  state?: string;
+  content?: {
+    video_url?: string;
+  };
+  video_url?: string;
+  error?: unknown;
+};
+
+const SEEDANCE_API_URL = process.env.SEEDANCE_API_URL;
+const SEEDANCE_API_KEY = process.env.SEEDANCE_API_KEY;
+const DEFAULT_SEEDANCE_MODEL =
+  process.env.SEEDANCE_MODEL || 'seedance-1-0-pro-fast-251015';
+
+if (!SEEDANCE_API_URL) {
+  throw new Error('SEEDANCE_API_URL is missing');
+}
+
+if (!SEEDANCE_API_KEY) {
+  throw new Error('SEEDANCE_API_KEY is missing');
+}
+
+export class SeedanceApiError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode?: number,
+    public readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'SeedanceApiError';
+  }
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildQueryTaskUrl(taskId: string) {
+  return `${SEEDANCE_API_URL}/${taskId}`;
+}
+
+function normalizeStatus(data: QueryTaskResponse): string {
+  return (data.status || data.state || '').toUpperCase();
+}
+
+function extractVideoUrl(data: QueryTaskResponse): string | null {
+  return data.content?.video_url || data.video_url || null;
+}
+
+async function createSeedanceTask(params: {
+  model: string;
+  imageUrl: string;
+  durationMs: number;
+  prompt: string;
+}) {
+  const durationSeconds = Math.max(
+    4,
+    Math.min(12, Math.round(params.durationMs / 1000)),
+  );
+
+  const payload = {
+    model: params.model,
+    content: [
+      {
+        type: 'text',
+        text: params.prompt,
+      },
+      {
+        type: 'image_url',
+        image_url: {
+          url: params.imageUrl,
+        },
+      },
+    ],
+    duration: durationSeconds,
+    resolution: '480p',
+    ratio: '16:9',
+    watermark: true,
+  };
+
+  let res: Awaited<ReturnType<typeof axios.post<CreateTaskResponse>>>;
+
+  try {
+    res = await axios.post<CreateTaskResponse>(SEEDANCE_API_URL!, payload, {
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${SEEDANCE_API_KEY}`,
+      },
+      timeout: 120000,
+    });
+  } catch (error) {
+    throw toSeedanceApiError(error);
+  }
+
+  if (!res.data?.id) {
+    throw new Error(
+      `Seedance create task did not return id. Got: ${JSON.stringify(res.data)}`,
+    );
+  }
+
+  return res.data.id;
+}
+
+async function waitForSeedanceVideo(taskId: string) {
+  const maxAttempts = 60;
+  const pollIntervalMs = 10000;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let res: Awaited<ReturnType<typeof axios.get<QueryTaskResponse>>>;
+
+    try {
+      res = await axios.get<QueryTaskResponse>(buildQueryTaskUrl(taskId), {
+        headers: {
+          Authorization: `Bearer ${SEEDANCE_API_KEY}`,
+        },
+        timeout: 120000,
+      });
+    } catch (error) {
+      throw toSeedanceApiError(error);
+    }
+
+    const data = res.data;
+    const status = normalizeStatus(data);
+    const videoUrl = extractVideoUrl(data);
+
+    if (
+      status === 'SUCCEEDED' ||
+      status === 'SUCCESS' ||
+      (videoUrl && !['FAILED', 'ERROR', 'EXPIRED'].includes(status))
+    ) {
+      if (!videoUrl) {
+        throw new Error(
+          `Seedance task succeeded but no video_url found. Got: ${JSON.stringify(data)}`,
+        );
+      }
+
+      return videoUrl;
+    }
+
+    if (
+      status === 'FAILED' ||
+      status === 'ERROR' ||
+      status === 'EXPIRED' ||
+      status === 'CANCELLED'
+    ) {
+      throw new Error(
+        `Seedance task failed. taskId=${taskId}, response=${JSON.stringify(data)}`,
+      );
+    }
+
+    await sleep(pollIntervalMs);
+  }
+
+  throw new Error(`Seedance task timed out after polling. taskId=${taskId}`);
+}
+
+export async function callSeedance(params: {
+  imageUrl: string;
+  durationMs: number;
+  prompt?: string;
+  model?: string;
+}) {
+  const prompt =
+    params.prompt ||
+    process.env.SEEDANCE_PROMPT ||
+    'Create a 5-second animation of a given art. The art should have smooth movements and the background should be vibrant and lively.';
+
+  const taskId = await createSeedanceTask({
+    model: params.model || DEFAULT_SEEDANCE_MODEL,
+    imageUrl: params.imageUrl,
+    durationMs: params.durationMs,
+    prompt,
+  });
+
+  const videoUrl = await waitForSeedanceVideo(taskId);
+
+  return { taskId, videoUrl };
+}
+
+function toSeedanceApiError(error: unknown): SeedanceApiError {
+  if (!isAxiosLikeError(error)) {
+    return new SeedanceApiError('Seedance request failed');
+  }
+
+  const statusCode = error.response?.status;
+  const errorBody = error.response?.data?.error;
+  const code =
+    typeof errorBody?.code === 'string' ? errorBody.code : undefined;
+  const providerMessage =
+    typeof errorBody?.message === 'string' ? errorBody.message : undefined;
+
+  return new SeedanceApiError(
+    providerMessage || error.message || 'Seedance request failed',
+    statusCode,
+    code,
+  );
+}
+
+function isAxiosLikeError(
+  error: unknown,
+): error is {
+  message?: string;
+  response?: {
+    status?: number;
+    data?: {
+      error?: {
+        code?: unknown;
+        message?: unknown;
+      };
+    };
+  };
+} {
+  return typeof error === 'object' && error !== null && 'response' in error;
+}

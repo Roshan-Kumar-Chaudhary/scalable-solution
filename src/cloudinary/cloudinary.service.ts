@@ -38,4 +38,24 @@ export class CloudinaryService {
       stream.end(buffer);
     });
   }
+
+  async destroyAsset(
+    publicId: string,
+    resourceType: 'image' | 'video' | 'raw' = 'image',
+  ): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      cloudinary.uploader.destroy(
+        publicId,
+        { resource_type: resourceType, invalidate: true },
+        (error, result) => {
+          if (error) return reject(error);
+          if (result?.result === 'ok' || result?.result === 'not found') {
+            return resolve();
+          }
+
+          reject(new Error(`Unexpected Cloudinary destroy result: ${result?.result}`));
+        },
+      );
+    });
+  }
 }
