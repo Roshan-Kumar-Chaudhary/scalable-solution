@@ -1,0 +1,159 @@
+name: DigitalOcean Droplet CI/CD
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: digitalocean-droplet-production
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  REMOTE_APP_DIR: /opt/nestjs-tutorial
+
+jobs:
+  ci:
+    name: Build Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build NestJS app
+        run: npm run build
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Validate production image build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          pull: true
+          platforms: linux/amd64
+          tags: nestjs-tutorial:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy To DigitalOcean
+    needs: ci
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Prepare remote directory
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DIGITALOCEAN_HOST }}
+          username: ${{ secrets.DIGITALOCEAN_USER }}
+          key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+          port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
+          fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
+          command_timeout: 30m
+          script: |
+            set -eu
+            mkdir -p "${{ env.REMOTE_APP_DIR }}"
+
+      - name: Upload application bundle
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.DIGITALOCEAN_HOST }}
+          username: ${{ secrets.DIGITALOCEAN_USER }}
+          key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+          port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
+          fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
+          source: "Dockerfile,.dockerignore,package.json,package-lock.json,nest-cli.json,tsconfig.json,tsconfig.build.json,src,prisma,deploy/digitalocean/docker-compose.yml"
+          target: ${{ env.REMOTE_APP_DIR }}
+          overwrite: true
+          rm: true
+
+      - name: Deploy release
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DIGITALOCEAN_HOST }}
+          username: ${{ secrets.DIGITALOCEAN_USER }}
+          key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
+          port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
+          fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
+          command_timeout: 30m
+          script: |
+            set -eu
+
+            if [ -z "${{ secrets.POSTGRES_PASSWORD }}" ]; then
+              echo "POSTGRES_PASSWORD secret is required" >&2
+              exit 1
+            fi
+
+            if [ -z "${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}" ]; then
+              echo "FIREBASE_SERVICE_ACCOUNT_JSON secret is required" >&2
+              exit 1
+            fi
+
+            if ! command -v docker >/dev/null 2>&1; then
+              echo "Docker is not installed on the Droplet" >&2
+              exit 1
+            fi
+
+            if ! docker compose version >/dev/null 2>&1; then
+              echo "Docker Compose plugin is not installed on the Droplet" >&2
+              exit 1
+            fi
+
+            cd "${{ env.REMOTE_APP_DIR }}"
+
+            mkdir -p deploy/digitalocean/secrets
+
+            cat > deploy/digitalocean/.env <<'EOF'
+            APP_PORT=${{ secrets.APP_PORT }}
+            POSTGRES_DB=${{ secrets.POSTGRES_DB }}
+            POSTGRES_USER=${{ secrets.POSTGRES_USER }}
+            POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+            JWT_SECRET=${{ secrets.JWT_SECRET }}
+            JWT_REFRESH_SECRET=${{ secrets.JWT_REFRESH_SECRET }}
+            APP_URL=${{ secrets.APP_URL }}
+            CLOUDINARY_CLOUD_NAME=${{ secrets.CLOUDINARY_CLOUD_NAME }}
+            CLOUDINARY_API_KEY=${{ secrets.CLOUDINARY_API_KEY }}
+            CLOUDINARY_API_SECRET=${{ secrets.CLOUDINARY_API_SECRET }}
+            STRIPE_SECRET_KEY=${{ secrets.STRIPE_SECRET_KEY }}
+            STRIPE_WEBHOOK_SECRET=${{ secrets.STRIPE_WEBHOOK_SECRET }}
+            STRIPE_PRICE_ID_PRO_MONTHLY=${{ secrets.STRIPE_PRICE_ID_PRO_MONTHLY }}
+            STRIPE_PRICE_ID_ENTERPRISE_MONTHLY=${{ secrets.STRIPE_PRICE_ID_ENTERPRISE_MONTHLY }}
+            SEEDANCE_API_URL=${{ secrets.SEEDANCE_API_URL }}
+            SEEDANCE_API_KEY=${{ secrets.SEEDANCE_API_KEY }}
+            SEEDANCE_MODEL=${{ secrets.SEEDANCE_MODEL }}
+            SEEDANCE_GUEST_MODEL=${{ secrets.SEEDANCE_GUEST_MODEL }}
+            SEEDANCE_PROMPT=${{ secrets.SEEDANCE_PROMPT }}
+            EOF
+
+            cat > deploy/digitalocean/secrets/firebase-key.json <<'EOF'
+            ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+            EOF
+
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --build --remove-orphans
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps

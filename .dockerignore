@@ -1,0 +1,12 @@
+.git
+.github
+.qodo
+coverage
+dist
+node_modules
+.DS_Store
+.env
+.env.*
+firebase-key.json
+src/firebase-key.json
+*.log
