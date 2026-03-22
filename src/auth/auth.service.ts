@@ -1,17 +1,19 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { AuthDto } from './dto';
 import * as argon from 'argon2';
 import { UserRole, UserStatus } from '@prisma/client';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { FirebaseAdminService } from './firebase-admin.service';
+import { AuthDto, GoogleAuthDto } from './dto';
 
 type AuthTokens = {
   access_token: string;
@@ -31,15 +33,17 @@ export class AuthService {
     private prisma: PrismaService,
     private jwt: JwtService,
     private config: ConfigService,
+    private firebaseAdmin: FirebaseAdminService,
   ) {}
 
   async signup(dto: AuthDto): Promise<AuthTokens> {
+    const email = dto.email.trim().toLowerCase();
     const hash = await argon.hash(dto.password);
 
-    try { 
+    try {
       const user = await this.prisma.user.create({
         data: {
-          email: dto.email,
+          email,
           passwordHash: hash,
           role: UserRole.USER,
           status: UserStatus.ACTIVE,
@@ -59,9 +63,10 @@ export class AuthService {
   }
 
   async signin(dto: AuthDto): Promise<AuthTokens> {
+    const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
       where: {
-        email: dto.email,
+        email,
       },
     });
 
@@ -69,14 +74,84 @@ export class AuthService {
       throw new ForbiddenException('Credentials invalid');
     }
 
-    const passwordMatches = await argon.verify(user.passwordHash, dto.password);
+    if (!user.passwordHash) {
+      throw new ForbiddenException(
+        'This account uses Google sign-in. Please continue with Google.',
+      );
+    }
 
+    const passwordMatches = await argon.verify(user.passwordHash, dto.password);
     if (!passwordMatches) {
       throw new ForbiddenException('Credentials invalid');
     }
 
     if (user.status !== UserStatus.ACTIVE) {
       throw new UnauthorizedException('User is inactive');
+    }
+
+    return this.issueTokens(user.id, user.email, user.role);
+  }
+
+  async googleSignin(dto: GoogleAuthDto): Promise<AuthTokens> {
+    const decodedToken = await this.firebaseAdmin.verifyGoogleIdToken(
+      dto.id_token,
+    );
+    const email = decodedToken.email!.toLowerCase();
+    const firebaseUid = decodedToken.uid;
+    const name = decodedToken.name ?? null;
+    const avatarUrl = decodedToken.picture ?? null;
+
+    const [userByFirebaseUid, userByEmail] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: {
+          firebaseUid,
+        },
+      }),
+      this.prisma.user.findUnique({
+        where: {
+          email,
+        },
+      }),
+    ]);
+
+    if (
+      userByFirebaseUid &&
+      userByEmail &&
+      userByFirebaseUid.id !== userByEmail.id
+    ) {
+      throw new ConflictException(
+        'This email is already linked to a different Google account',
+      );
+    }
+
+    let user = userByFirebaseUid ?? userByEmail;
+
+    if (user && user.status !== UserStatus.ACTIVE) {
+      throw new UnauthorizedException('User is inactive');
+    }
+
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          firebaseUid,
+          name,
+          avatarUrl,
+          role: UserRole.USER,
+          status: UserStatus.ACTIVE,
+        },
+      });
+    } else {
+      user = await this.prisma.user.update({
+        where: {
+          id: user.id,
+        },
+        data: {
+          firebaseUid,
+          name: user.name ?? name,
+          avatarUrl: avatarUrl ?? user.avatarUrl,
+        },
+      });
     }
 
     return this.issueTokens(user.id, user.email, user.role);
@@ -133,9 +208,6 @@ export class AuthService {
       message: 'Logged out successfully',
     };
   }
-
-  
-
   private async findLegacySessionFromToken(
     userId: string,
     refreshToken: string,
