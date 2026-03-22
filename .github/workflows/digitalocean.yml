@@ -3,10 +3,10 @@ name: DigitalOcean Droplet CI/CD
 on:
   pull_request:
     branches:
-      - main
+      - master
   push:
     branches:
-      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -59,7 +59,7 @@ jobs:
   deploy:
     name: Deploy To DigitalOcean
     needs: ci
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     environment: production
 
