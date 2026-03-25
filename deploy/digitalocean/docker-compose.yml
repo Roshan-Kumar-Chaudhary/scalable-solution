@@ -1,7 +1,4 @@
 x-app-service: &app-service
-  build:
-    context: ../..
-    dockerfile: Dockerfile
   image: nestjs-tutorial-app:latest
   env_file:
     - ./.env
@@ -55,6 +52,9 @@ services:
   api:
     <<: *app-service
     container_name: nestjs_tutorial_api
+    build:
+      context: ../..
+      dockerfile: Dockerfile
     environment:
       NODE_ENV: production
       PORT: 3333

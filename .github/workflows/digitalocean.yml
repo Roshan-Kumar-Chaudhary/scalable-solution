@@ -75,7 +75,7 @@ jobs:
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
           fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
-          command_timeout: 30m
+          command_timeout: 35m
           script: |
             set -eu
             mkdir -p "${{ env.REMOTE_APP_DIR }}"
@@ -101,7 +101,7 @@ jobs:
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
           fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
-          command_timeout: 30m
+          command_timeout: 35m
           script: |
             set -eu
 
@@ -155,5 +155,6 @@ jobs:
               exit 1
             fi
 
-            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --build --remove-orphans
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml build api
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --remove-orphans
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps
