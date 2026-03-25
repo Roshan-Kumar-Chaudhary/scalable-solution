@@ -21,7 +21,7 @@ export class ArtService {
     private cloudinary: CloudinaryService,
   ) { }
 
-  private readonly DAILY_FREE_LIMIT = 5;
+  private readonly DAILY_FREE_LIMIT = 3;
 
   private startOfTodayUtc(): Date {
     const d = new Date();

@@ -7,6 +7,8 @@ import { Plan } from '@prisma/client';
 
 @Injectable()
 export class SubscriptionService {
+    private readonly DAILY_FREE_LIMIT = 3;
+
     constructor(
         private prisma: PrismaService,
         private stripeService: StripeServiceService,
@@ -100,12 +102,13 @@ export class SubscriptionService {
         });
 
         // Free quota info
-        const DAILY_FREE_LIMIT = 7;
         const todayUtc = this.startOfTodayUtc();
         const dailyUsedToday = user.dailyResetAt < todayUtc ? 0 : user.dailyUsed;
 
         const remainingToday =
-            user.plan === Plan.FREE ? Math.max(0, DAILY_FREE_LIMIT - dailyUsedToday) : null;
+            user.plan === Plan.FREE
+                ? Math.max(0, this.DAILY_FREE_LIMIT - dailyUsedToday)
+                : null;
 
         return {
             plan: user.plan,

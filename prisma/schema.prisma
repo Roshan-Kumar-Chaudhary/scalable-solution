@@ -211,6 +211,10 @@ model Job {
   outputFileId  String?
 
   status JobStatus @default(QUEUED)
+  isPublic Boolean @default(false)
+  sharedCaption String?
+  sharedAt DateTime?
+  viewCount Int @default(0)
 
   // Provider metadata
   providerJobId String? @unique
@@ -251,6 +255,8 @@ model Job {
   @@index([userId, status, createdAt])
   @@index([status, createdAt])
   @@index([providerName])
+  @@index([isPublic, sharedAt])
+  @@index([isPublic, viewCount, sharedAt])
 }
 
 model CreditReserve {
