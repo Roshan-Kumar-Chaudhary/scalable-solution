@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: digitalocean-droplet-production
@@ -19,11 +20,14 @@ concurrency:
 env:
   NODE_VERSION: "22"
   REMOTE_APP_DIR: /opt/nestjs-tutorial
+  REGISTRY: ghcr.io
 
 jobs:
   ci:
     name: Build Validation
     runs-on: ubuntu-latest
+    outputs:
+      app_image: ${{ steps.image.outputs.sha_tag }}
 
     steps:
       - name: Checkout repository
@@ -41,18 +45,36 @@ jobs:
       - name: Build NestJS app
         run: npm run build
 
+      - name: Derive image tags
+        id: image
+        run: |
+          IMAGE_REPO=$(echo "${{ env.REGISTRY }}/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "repo=$IMAGE_REPO" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=$IMAGE_REPO:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "latest_tag=$IMAGE_REPO:latest" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Validate production image build
+      - name: Log in to GHCR
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build production image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
-          push: false
+          push: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
           pull: true
           platforms: linux/amd64
-          tags: nestjs-tutorial:ci
+          tags: |
+            ${{ steps.image.outputs.sha_tag }}
+            ${{ steps.image.outputs.latest_tag }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -88,7 +110,7 @@ jobs:
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
           fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
-          source: "Dockerfile,.dockerignore,package.json,package-lock.json,nest-cli.json,tsconfig.json,tsconfig.build.json,src,prisma,deploy/digitalocean/docker-compose.yml"
+          source: "deploy/digitalocean/docker-compose.yml"
           target: ${{ env.REMOTE_APP_DIR }}
           overwrite: true
           rm: true
@@ -120,6 +142,7 @@ jobs:
             mkdir -p deploy/digitalocean/secrets
 
             cat > deploy/digitalocean/.env <<'EOF'
+            APP_IMAGE=${{ needs.ci.outputs.app_image }}
             APP_PORT=${{ secrets.APP_PORT }}
             POSTGRES_DB=${{ secrets.POSTGRES_DB }}
             POSTGRES_USER=${{ secrets.POSTGRES_USER }}
@@ -155,6 +178,8 @@ jobs:
               exit 1
             fi
 
-            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml build api
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login "${{ env.REGISTRY }}" -u "${{ github.actor }}" --password-stdin
+            docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml pull api worker
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --remove-orphans
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps
+            docker logout "${{ env.REGISTRY }}"

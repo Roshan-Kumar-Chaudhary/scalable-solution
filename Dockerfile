@@ -7,10 +7,12 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY package*.json ./
+
+RUN npm ci
+
 COPY prisma ./prisma
 
-RUN npm ci \
-    && npx prisma generate
+RUN npx prisma generate
 
 FROM deps AS builder
 
