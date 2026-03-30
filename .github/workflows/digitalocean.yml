@@ -39,12 +39,6 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build NestJS app
-        run: npm run build
-
       - name: Derive image tags
         id: image
         run: |
