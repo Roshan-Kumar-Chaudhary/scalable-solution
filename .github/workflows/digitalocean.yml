@@ -184,3 +184,4 @@ jobs:
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --remove-orphans
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps
             docker logout "${{ env.REGISTRY }}"
+            docker image prune -a -f
