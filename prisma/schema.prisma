@@ -210,11 +210,11 @@ model Job {
   drawingFileId String
   outputFileId  String?
 
-  status JobStatus @default(QUEUED)
-  isPublic Boolean @default(false)
+  status        JobStatus @default(QUEUED)
+  isPublic      Boolean   @default(false)
   sharedCaption String?
-  sharedAt DateTime?
-  viewCount Int @default(0)
+  sharedAt      DateTime?
+  viewCount     Int       @default(0)
 
   // Provider metadata
   providerJobId String? @unique
@@ -386,6 +386,37 @@ model AuditLog {
 
   @@index([userId, createdAt])
   @@index([action, createdAt])
+}
+
+model ApiErrorLog {
+  id             String    @id @default(uuid())
+  source         String
+  environment    String?
+  service        String?
+  method         String?
+  path           String?
+  statusCode     Int?
+  message        String
+  stackTrace     String?
+  requestId      String?
+  serverName     String?
+  ipAddress      String?
+  userAgent      String?
+  requestHeaders Json?
+  requestBody    Json?
+  queryParams    Json?
+  routeParams    Json?
+  meta           Json?
+  resolvedAt     DateTime?
+  resolvedNote   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([createdAt])
+  @@index([source, createdAt])
+  @@index([environment, createdAt])
+  @@index([statusCode, createdAt])
+  @@index([resolvedAt, createdAt])
 }
 
 model RefreshToken {

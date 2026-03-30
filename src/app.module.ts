@@ -1,4 +1,4 @@
-import { Injectable, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { AuthModule } from './auth/auth.module';
@@ -10,14 +10,14 @@ import { ArtModule } from './art/art.module';
 import { JobModule } from './job/job.module';
 import { BullBoardModule } from './queue/bull/bullboard.module';
 import { BillingModuleModule } from './billing-module/billing-module.module';
-
+import { ErrorLogModule } from './error-log/error-log.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
-      isGlobal:true,
+      isGlobal: true,
     }),
-    
+
     AuthModule,
     UserModule,
     PrismaModule,
@@ -26,10 +26,9 @@ import { BillingModuleModule } from './billing-module/billing-module.module';
     ArtModule,
     JobModule,
     BullBoardModule,
-    BillingModuleModule
-    ,
+    BillingModuleModule,
+    ErrorLogModule,
   ],
   controllers: [],
-
 })
-export class AppModule { }
+export class AppModule {}

@@ -96,3 +96,30 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## Error logging API
+
+Set `ERROR_LOG_API_KEY` in production before using the error log endpoints.
+
+Available endpoints:
+
+- `POST /error-logs/report` to push an error from any server or API client
+- `GET /error-logs` to list recent errors
+- `GET /error-logs/:id` to inspect one error in detail
+- `PATCH /error-logs/:id/resolve` to mark an error as resolved
+
+Use the header `x-error-api-key: <your-key>` or `Authorization: Bearer <your-key>`.
+
+Example report payload:
+
+```json
+{
+  "source": "payments-service",
+  "environment": "production",
+  "method": "POST",
+  "path": "/checkout",
+  "statusCode": 500,
+  "message": "Stripe webhook failed",
+  "stack": "Error: Stripe webhook failed ..."
+}
+```
