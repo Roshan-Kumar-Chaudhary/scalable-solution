@@ -1,40 +1,65 @@
 import {
-    Body,
-    Controller,
-    Post,
-    UploadedFile,
-    UseGuards,
-    UseInterceptors,
+  Body,
+  Controller,
+  Get,
+  Post,
+  Query,
+  UploadedFiles,
+  UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { GetUser } from 'src/auth/decorator';
+import { GetUser, Public } from 'src/auth/decorator';
 import { JwtGuard } from 'src/auth/guard/jwt.guard';
 import { ArtUploadInterceptor } from 'src/common/art-upload.interceptors';
 import { User } from '@prisma/client';
 import { ArtService } from './art.service';
 import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
+import { CreateArtOptionsDto } from './dto/art-toption.dto';
 
 @Controller('art')
 export class ArtController {
-    constructor(private readonly artService: ArtService) { }
+  constructor(private readonly artService: ArtService) {}
 
-    @Post('create')
-    @UseInterceptors(ArtUploadInterceptor())
-    @UseGuards(JwtGuard)
-    async create(
-        @UploadedFile() file: Express.MulterS3.File,
-        @GetUser() user: User,
+  @Public()
+  @Get('capabilities')
+  getCapabilities(@Query('tier') tier?: string) {
+    return this.artService.getCreationCapabilities(tier);
+  }
 
-    ) {
+  @Post('create')
+  @UseInterceptors(ArtUploadInterceptor())
+  @UseGuards(JwtGuard)
+  async create(
+    @UploadedFiles()
+    files: {
+      media?: Express.Multer.File[];
+      referenceMedia?: Express.Multer.File[];
+    },
+    @Body() dto: CreateArtOptionsDto,
+    @GetUser() user: User,
+  ) {
+    return this.artService.createArtWithMedia(
+      user,
+      dto,
+      files.media?.[0],
+      files.referenceMedia?.[0],
+    );
+  }
 
-        return this.artService.createArtWithMedia(user.id, file)
-    }
-
-    @Post(['guest-create', 'anauthorized-create'])
-    @UseInterceptors(ArtUploadInterceptor())
-    async UnAuthorizedcreate(
-        @UploadedFile() file: Express.MulterS3.File,
-        @Body() dto: UnAuthorizedArtsDTO,
-    ) {
-        return this.artService.UnAuthorizedcreate(file, dto)
-    }
+  @Post(['guest-create', 'anauthorized-create'])
+  @UseInterceptors(ArtUploadInterceptor())
+  async UnAuthorizedcreate(
+    @UploadedFiles()
+    files: {
+      media?: Express.Multer.File[];
+      referenceMedia?: Express.Multer.File[];
+    },
+    @Body() dto: UnAuthorizedArtsDTO,
+  ) {
+    return this.artService.UnAuthorizedcreate(
+      files.media?.[0],
+      dto,
+      files.referenceMedia?.[0],
+    );
+  }
 }

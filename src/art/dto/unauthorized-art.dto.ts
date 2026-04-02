@@ -1,6 +1,7 @@
 import { IsNotEmpty, IsString } from 'class-validator';
+import { CreateArtOptionsDto } from './art-toption.dto';
 
-export class UnAuthorizedArtsDTO {
+export class UnAuthorizedArtsDTO extends CreateArtOptionsDto {
   @IsString()
   @IsNotEmpty()
   DeviceId: string;

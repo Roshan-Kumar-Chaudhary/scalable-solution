@@ -60,28 +60,41 @@ async function createSeedanceTask(params: {
   imageUrl: string;
   durationMs: number;
   prompt: string;
+  resolution: '480p' | '720p';
+  referenceImageUrl?: string;
 }) {
   const durationSeconds = Math.max(
-    4,
+    2,
     Math.min(12, Math.round(params.durationMs / 1000)),
   );
 
+  const content = [
+    {
+      type: 'text',
+      text: params.prompt,
+    },
+    {
+      type: 'image_url',
+      image_url: {
+        url: params.imageUrl,
+      },
+    },
+  ];
+
+  if (params.referenceImageUrl) {
+    content.push({
+      type: 'image_url',
+      image_url: {
+        url: params.referenceImageUrl,
+      },
+    });
+  }
+
   const payload = {
     model: params.model,
-    content: [
-      {
-        type: 'text',
-        text: params.prompt,
-      },
-      {
-        type: 'image_url',
-        image_url: {
-          url: params.imageUrl,
-        },
-      },
-    ],
+    content,
     duration: durationSeconds,
-    resolution: '480p',
+    resolution: params.resolution,
     ratio: '16:9',
     watermark: true,
   };
@@ -167,6 +180,9 @@ export async function callSeedance(params: {
   durationMs: number;
   prompt?: string;
   model?: string;
+  resolution?: '480p' | '720p';
+  audioEnabled?: boolean;
+  referenceImageUrl?: string;
 }) {
   const prompt =
     params.prompt ||
@@ -178,6 +194,8 @@ export async function callSeedance(params: {
     imageUrl: params.imageUrl,
     durationMs: params.durationMs,
     prompt,
+    resolution: params.resolution || '480p',
+    referenceImageUrl: params.referenceImageUrl,
   });
 
   const videoUrl = await waitForSeedanceVideo(taskId);
@@ -192,8 +210,7 @@ function toSeedanceApiError(error: unknown): SeedanceApiError {
 
   const statusCode = error.response?.status;
   const errorBody = error.response?.data?.error;
-  const code =
-    typeof errorBody?.code === 'string' ? errorBody.code : undefined;
+  const code = typeof errorBody?.code === 'string' ? errorBody.code : undefined;
   const providerMessage =
     typeof errorBody?.message === 'string' ? errorBody.message : undefined;
 
@@ -204,9 +221,7 @@ function toSeedanceApiError(error: unknown): SeedanceApiError {
   );
 }
 
-function isAxiosLikeError(
-  error: unknown,
-): error is {
+function isAxiosLikeError(error: unknown): error is {
   message?: string;
   response?: {
     status?: number;

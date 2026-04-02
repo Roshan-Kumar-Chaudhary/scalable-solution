@@ -1,5 +1,3 @@
-
-// art.service.ts
 import {
   BadGatewayException,
   Injectable,
@@ -10,18 +8,40 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
 import { animationQueue } from 'src/queue/animation.queue';
-import { Plan } from '@prisma/client';
+import { Plan, Prisma, User } from '@prisma/client';
+import { CreateArtOptionsDto } from './dto/art-toption.dto';
 import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
 import { callSeedance, SeedanceApiError } from 'src/seedance/seedance.client';
+
+type CreationTier = 'GUEST' | 'FREE' | 'PREMIUM';
+
+type NormalizedCreationOptions = {
+  tier: CreationTier;
+  prompt: string | null;
+  durationMs: number;
+  resolution: '480p' | '720p';
+  audioEnabled: boolean;
+  referenceImageUrl?: string;
+  model: string;
+};
 
 @Injectable()
 export class ArtService {
   constructor(
     private prisma: PrismaService,
     private cloudinary: CloudinaryService,
-  ) { }
+  ) {}
 
   private readonly DAILY_FREE_LIMIT = 3;
+  private readonly FREE_PROMPT_MAX_LENGTH = 160;
+  private readonly PREMIUM_PROMPT_MAX_LENGTH = 1000;
+  private readonly FREE_ALLOWED_DURATIONS = [3000, 4000];
+  private readonly PREMIUM_ALLOWED_DURATIONS = [3000, 4000, 5000, 6000];
+  private readonly FREE_ALLOWED_RESOLUTIONS: Array<'480p'> = ['480p'];
+  private readonly PREMIUM_ALLOWED_RESOLUTIONS: Array<'480p' | '720p'> = [
+    '480p',
+    '720p',
+  ];
 
   private startOfTodayUtc(): Date {
     const d = new Date();
@@ -32,7 +52,7 @@ export class ArtService {
   /**
    * Enforces daily quota for FREE users:
    * - resets dailyUsed at UTC midnight
-   * - blocks if dailyUsed >= 5
+   * - blocks if dailyUsed >= 3
    * - increments dailyUsed by 1 when allowed
    */
   private async enforceDailyQuota(tx: PrismaService, userId: string) {
@@ -69,7 +89,7 @@ export class ArtService {
 
     if (used >= this.DAILY_FREE_LIMIT) {
       throw new BadRequestException(
-        'Daily free limit reached (5/day). Upgrade for unlimited.',
+        'Daily free limit reached (3/day). Upgrade for unlimited.',
       );
     }
 
@@ -80,60 +100,146 @@ export class ArtService {
     });
   }
 
-  async createArtWithMedia(userId: string, file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('No image provided');
-    if (!file.mimetype.startsWith('image/')) {
-      throw new BadRequestException('Only image uploads are allowed');
+  getCreationCapabilities(tier?: string) {
+    const normalizedTier = this.normalizeTier(tier);
+
+    if (normalizedTier === 'PREMIUM') {
+      return {
+        tier: normalizedTier,
+        durationsMs: this.PREMIUM_ALLOWED_DURATIONS,
+        resolutions: this.PREMIUM_ALLOWED_RESOLUTIONS,
+        audio: {
+          allowed: true,
+          minDurationMsWhenEnabled: 4000,
+        },
+        prompt: {
+          allowed: true,
+          maxLength: this.PREMIUM_PROMPT_MAX_LENGTH,
+        },
+        referenceImage: {
+          allowed: true,
+          maxCount: 1,
+        },
+      };
     }
-    if (!file.buffer) {
-      throw new BadRequestException('File buffer is missing');
+
+    return {
+      tier: normalizedTier,
+      durationsMs: this.FREE_ALLOWED_DURATIONS,
+      resolutions: this.FREE_ALLOWED_RESOLUTIONS,
+      audio: {
+        allowed: false,
+      },
+      prompt: {
+        allowed: true,
+        maxLength: this.FREE_PROMPT_MAX_LENGTH,
+      },
+      referenceImage: {
+        allowed: false,
+        maxCount: 0,
+      },
+    };
+  }
+
+  async createArtWithMedia(
+    user: Pick<User, 'id' | 'plan'>,
+    dto: CreateArtOptionsDto,
+    file?: Express.Multer.File,
+    referenceFile?: Express.Multer.File,
+  ) {
+    const mediaFile = this.validateImageFile(file);
+
+    if (referenceFile) {
+      this.validateReferenceImageFile(referenceFile);
     }
+
+    const options = this.normalizeCreationOptions(
+      user.plan === Plan.PRO || user.plan === Plan.ENTERPRISE
+        ? 'PREMIUM'
+        : 'FREE',
+      dto,
+      Boolean(referenceFile),
+    );
 
     // Upload first so the DB transaction stays short and does not expire.
     const uploaded = await this.cloudinary.uploadBuffer({
-      buffer: file.buffer,
+      buffer: mediaFile.buffer,
       folder: 'drawings',
       resource_type: 'image',
     });
+    let uploadedReference:
+      | {
+          secureUrl: string;
+          publicId: string;
+          bytes: number;
+          format?: string;
+        }
+      | undefined;
+
+    if (referenceFile) {
+      uploadedReference = await this.cloudinary.uploadBuffer({
+        buffer: referenceFile.buffer,
+        folder: 'reference-drawings',
+        resource_type: 'image',
+      });
+      options.referenceImageUrl = uploadedReference.secureUrl;
+    }
 
     let result: { id: string; status: string };
 
     try {
       // Keep only quota checks and DB writes inside the transaction.
       result = await this.prisma.$transaction(async (tx) => {
-        await this.enforceDailyQuota(tx as any, userId);
+        await this.enforceDailyQuota(tx as any, user.id);
 
         const drawing = await tx.fileObject.create({
           data: {
-            userId,
+            userId: user.id,
             kind: 'DRAWING',
             status: 'READY',
             bucket: 'cloudinary',
             key: uploaded.publicId,
             url: uploaded.secureUrl,
-            mimeType: file.mimetype,
+            mimeType: mediaFile.mimetype,
             sizeBytes: BigInt(uploaded.bytes),
           },
         });
 
         return tx.job.create({
           data: {
-            userId,
+            userId: user.id,
             drawingFileId: drawing.id,
             status: 'QUEUED',
             providerName: 'SEEDANCE',
-            motionPreset: 'default_5s',
-            durationMs: 6000,
+            motionPreset: `custom_${options.durationMs / 1000}s`,
+            durationMs: options.durationMs,
             fps: 24,
             watermark: true,
+            prompt: options.prompt,
+            providerMeta: {
+              resolution: options.resolution,
+              audioEnabled: options.audioEnabled,
+              referenceImageUrl: options.referenceImageUrl ?? null,
+              tier: options.tier,
+              model: options.model,
+            } satisfies Prisma.InputJsonValue,
           },
           select: { id: true, status: true },
         });
       });
     } catch (error) {
-      await this.cloudinary.destroyAsset(uploaded.publicId, 'image').catch(() => {
-        // Best-effort cleanup; preserve the original database error.
-      });
+      await this.cloudinary
+        .destroyAsset(uploaded.publicId, 'image')
+        .catch(() => {
+          // Best-effort cleanup; preserve the original database error.
+        });
+      if (uploadedReference) {
+        await this.cloudinary
+          .destroyAsset(uploadedReference.publicId, 'image')
+          .catch(() => {
+            // Best-effort cleanup; preserve the original database error.
+          });
+      }
       throw error;
     }
 
@@ -144,23 +250,36 @@ export class ArtService {
       { attempts: 3, backoff: { type: 'exponential', delay: 5000 } },
     );
 
-    return { jobId: result.id, status: result.status };
+    return {
+      jobId: result.id,
+      status: result.status,
+      options: this.toPublicOptions(options),
+    };
   }
 
   async UnAuthorizedcreate(
-    file: Express.Multer.File,
+    file: Express.Multer.File | undefined,
     dto: UnAuthorizedArtsDTO,
+    referenceFile?: Express.Multer.File,
   ) {
-    this.validateImageFile(file);
+    const mediaFile = this.validateImageFile(file);
+    if (referenceFile) {
+      throw new BadRequestException(
+        'Reference image is only available for premium users',
+      );
+    }
+
+    const options = this.normalizeCreationOptions('GUEST', dto, false);
 
     const reservation = await this.reserveAnonymousAttempt(dto);
 
     try {
       const { taskId, videoUrl } = await callSeedance({
-        imageUrl: this.buildDataUrl(file),
-        durationMs: 6000,
-        model:
-          process.env.SEEDANCE_GUEST_MODEL || 'seedance-1-0-lite-i2v-250428',
+        imageUrl: this.buildDataUrl(mediaFile),
+        durationMs: options.durationMs,
+        prompt: options.prompt ?? undefined,
+        resolution: options.resolution,
+        model: options.model,
       });
 
       return {
@@ -169,6 +288,7 @@ export class ArtService {
         videoUrl,
         guest: true,
         persisted: false,
+        options: this.toPublicOptions(options),
       };
     } catch (error) {
       await this.releaseAnonymousAttempt(reservation.usageId);
@@ -176,7 +296,7 @@ export class ArtService {
     }
   }
 
-  private validateImageFile(file: Express.Multer.File) {
+  private validateImageFile(file?: Express.Multer.File): Express.Multer.File {
     if (!file) {
       throw new BadRequestException('No image provided');
     }
@@ -188,10 +308,147 @@ export class ArtService {
     if (!file.buffer) {
       throw new BadRequestException('File buffer is missing');
     }
+
+    return file;
+  }
+
+  private validateReferenceImageFile(file: Express.Multer.File) {
+    return this.validateImageFile(file);
   }
 
   private buildDataUrl(file: Express.Multer.File): string {
     return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+  }
+
+  private normalizeTier(tier?: string): CreationTier {
+    if (!tier) {
+      return 'GUEST';
+    }
+
+    const normalizedTier = tier.trim().toUpperCase();
+
+    if (
+      normalizedTier === 'PRO' ||
+      normalizedTier === 'ENTERPRISE' ||
+      normalizedTier === 'PREMIUM'
+    ) {
+      return 'PREMIUM';
+    }
+
+    if (normalizedTier === 'FREE' || normalizedTier === 'FREEMIUM') {
+      return 'FREE';
+    }
+
+    return 'GUEST';
+  }
+
+  private normalizeCreationOptions(
+    tier: CreationTier,
+    dto: CreateArtOptionsDto,
+    hasReferenceImage: boolean,
+  ): NormalizedCreationOptions {
+    const isPremium = tier === 'PREMIUM';
+    const promptMaxLength = isPremium
+      ? this.PREMIUM_PROMPT_MAX_LENGTH
+      : this.FREE_PROMPT_MAX_LENGTH;
+    const prompt = dto.prompt?.trim() ? dto.prompt.trim() : null;
+
+    if (prompt && prompt.length > promptMaxLength) {
+      throw new BadRequestException(
+        `Prompt must be ${promptMaxLength} characters or less for ${isPremium ? 'premium' : 'free'} users`,
+      );
+    }
+
+    const durationMs = dto.durationMs ?? (isPremium ? 5000 : 3000);
+    const allowedDurations = isPremium
+      ? this.PREMIUM_ALLOWED_DURATIONS
+      : this.FREE_ALLOWED_DURATIONS;
+
+    if (!allowedDurations.includes(durationMs)) {
+      throw new BadRequestException(
+        `Allowed durations for ${isPremium ? 'premium' : 'free'} users are ${allowedDurations.map((value) => `${value / 1000}s`).join(', ')}`,
+      );
+    }
+
+    const resolution = dto.resolution ?? '480p';
+    const allowedResolutions = isPremium
+      ? this.PREMIUM_ALLOWED_RESOLUTIONS
+      : this.FREE_ALLOWED_RESOLUTIONS;
+
+    if (!allowedResolutions.includes(resolution)) {
+      throw new BadRequestException(
+        `Allowed resolutions for ${isPremium ? 'premium' : 'free'} users are ${allowedResolutions.join(', ')}`,
+      );
+    }
+
+    const audioEnabled = dto.audioEnabled ?? false;
+
+    if (!isPremium && audioEnabled) {
+      throw new BadRequestException(
+        'Audio is only available for premium users',
+      );
+    }
+
+    if (audioEnabled && durationMs < 4000) {
+      throw new BadRequestException(
+        'Audio-enabled videos must be at least 4 seconds long',
+      );
+    }
+
+    if (!isPremium && hasReferenceImage) {
+      throw new BadRequestException(
+        'Reference image is only available for premium users',
+      );
+    }
+
+    return {
+      tier,
+      prompt,
+      durationMs,
+      resolution,
+      audioEnabled,
+      model: this.resolveModel({
+        tier,
+        audioEnabled,
+        hasReferenceImage,
+      }),
+    };
+  }
+
+  private resolveModel(params: {
+    tier: CreationTier;
+    audioEnabled: boolean;
+    hasReferenceImage: boolean;
+  }) {
+    if (params.tier === 'GUEST') {
+      return process.env.SEEDANCE_GUEST_MODEL || 'seedance-1-0-lite-i2v-250428';
+    }
+
+    if (params.audioEnabled) {
+      return (
+        process.env.SEEDANCE_PREMIUM_AUDIO_MODEL || 'seedance-1-5-pro-251215'
+      );
+    }
+
+    if (params.hasReferenceImage) {
+      return (
+        process.env.SEEDANCE_PREMIUM_REFERENCE_MODEL ||
+        'seedance-1-0-lite-i2v-250428'
+      );
+    }
+
+    return process.env.SEEDANCE_MODEL || 'seedance-1-0-pro-fast-251015';
+  }
+
+  private toPublicOptions(options: NormalizedCreationOptions) {
+    return {
+      tier: options.tier,
+      prompt: options.prompt,
+      durationMs: options.durationMs,
+      resolution: options.resolution,
+      audioEnabled: options.audioEnabled,
+      hasReferenceImage: Boolean(options.referenceImageUrl),
+    };
   }
 
   private async reserveAnonymousAttempt(dto: UnAuthorizedArtsDTO) {
@@ -224,7 +481,10 @@ export class ArtService {
         });
       }
 
-      if (device.macId !== dto.MacAddress || device.ipAddress !== dto.IpAddress) {
+      if (
+        device.macId !== dto.MacAddress ||
+        device.ipAddress !== dto.IpAddress
+      ) {
         throw new ForbiddenException('Device details do not match');
       }
 
