@@ -11,8 +11,16 @@ export class UserController {
     @UseGuards(AuthGuard('jwt'))
     @Get('me')
     getMe(@Req() req: Request) {
-        return req.user;
+        const user = req.user as { id: string; sessionId: string };
+        return this.userService.getMe(user.id, user.sessionId);
     }
+
+    // @UseGuards(AuthGuard('jwt'))
+    // @Get('me/stats')
+    // getStats(@Req() req: Request) {
+    //     const user = req.user as { id: string };
+    //     return this.userService.getUserStats(user.id);
+    // }
 
     @UseGuards(AuthGuard('jwt'))
     @Patch('me')
