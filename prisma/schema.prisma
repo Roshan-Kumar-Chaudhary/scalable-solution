@@ -7,10 +7,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-//
-// Enums
-//
-
 enum UserRole {
   USER
   ADMIN
@@ -145,6 +141,7 @@ model User {
   apiKeys        ApiKey[]
   auditLogs      AuditLog[]
   refreshTokens  RefreshToken[]
+  galleryLikes   JobLike[]
 
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
@@ -215,6 +212,7 @@ model Job {
   sharedCaption String?
   sharedAt      DateTime?
   viewCount     Int       @default(0)
+  likeCount     Int       @default(0)
 
   // Provider metadata
   providerJobId String? @unique
@@ -251,12 +249,14 @@ model Job {
 
   // Opposite side for ledger entries referencing jobId
   ledgerEntries CreditLedgerEntry[]
+  likes         JobLike[]
 
   @@index([userId, status, createdAt])
   @@index([status, createdAt])
   @@index([providerName])
   @@index([isPublic, sharedAt])
   @@index([isPublic, viewCount, sharedAt])
+  @@index([isPublic, likeCount, sharedAt])
 }
 
 model CreditReserve {
@@ -417,6 +417,19 @@ model ApiErrorLog {
   @@index([environment, createdAt])
   @@index([statusCode, createdAt])
   @@index([resolvedAt, createdAt])
+}
+
+model JobLike {
+  jobId     String
+  userId    String
+  createdAt DateTime @default(now())
+
+  job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([jobId, userId])
+  @@index([userId, createdAt])
+  @@index([jobId, createdAt])
 }
 
 model RefreshToken {

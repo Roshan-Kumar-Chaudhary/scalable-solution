@@ -44,35 +44,100 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
   Query,
+  Req,
+  Post,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { JwtGuard } from 'src/auth/guard/jwt.guard';
-import { GetUser, Public } from 'src/auth/decorator';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { Request } from 'express';
+import * as multer from 'multer';
+import { GetUser } from 'src/auth/decorator';
+import { JwtGuard, OptionalJwtGuard } from 'src/auth/guard';
+import { CreateTestJobDto } from './dto/create-test-job.dto';
 import { JobService } from './job.service';
 import { UpdateJobShareDto } from './dto/update-job-share.dto';
+import { ListGalleryDto } from './dto/list-gallery.dto';
 
 @Controller('jobs')
 export class JobsController {
   constructor(private readonly jobService: JobService) {}
 
-  @Public()
-  @Get('gallery')
-  async gallery(
-    @Query('page') page?: string,
-    @Query('take') take?: string,
-    @Query('sort') sort?: string,
+  @UseGuards(JwtGuard)
+  @Post('test-upload')
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'video', maxCount: 1 },
+        { name: 'drawing', maxCount: 1 },
+      ],
+      {
+        storage: multer.memoryStorage(),
+        limits: { fileSize: 100 * 1024 * 1024 },
+        fileFilter: (_req, file, cb) => {
+          const isImage = file.fieldname === 'drawing' && file.mimetype.startsWith('image/');
+          const isVideo = file.fieldname === 'video' && file.mimetype.startsWith('video/');
+
+          if (!isImage && !isVideo) {
+            return cb(
+              new Error('Use an image file for drawing and a video file for video'),
+              false,
+            );
+          }
+
+          cb(null, true);
+        },
+      },
+    ),
+  )
+  async createTestUpload(
+    @UploadedFiles()
+    files: {
+      video?: Express.Multer.File[];
+      drawing?: Express.Multer.File[];
+    },
+    @Body() dto: CreateTestJobDto,
+    @GetUser() user: { id: string },
   ) {
-    return this.jobService.listPublicJobs(page, take, sort);
+    return this.jobService.createTestUploadJob(user.id, dto, {
+      video: files.video?.[0],
+      drawing: files.drawing?.[0],
+    });
   }
 
-  @Public()
+  @UseGuards(OptionalJwtGuard)
+  @Get('gallery')
+  async gallery(
+    @Query() query: ListGalleryDto,
+    @Req() req: Request,
+  ) {
+    const viewer = req.user as { id: string } | undefined;
+    return this.jobService.listPublicJobs(query, viewer?.id);
+  }
+
+  @UseGuards(OptionalJwtGuard)
   @Get('gallery/:id')
-  async publicJob(@Param('id') id: string) {
-    return this.jobService.getPublicJobById(id);
+  async publicJob(@Param('id') id: string, @Req() req: Request) {
+    const viewer = req.user as { id: string } | undefined;
+    return this.jobService.getPublicJobById(id, viewer?.id);
+  }
+
+  @UseGuards(JwtGuard)
+  @Post('gallery/:id/like')
+  async like(@Param('id') id: string, @GetUser() user: { id: string }) {
+    return this.jobService.likePublicJob(id, user.id);
+  }
+
+  @UseGuards(JwtGuard)
+  @Delete('gallery/:id/like')
+  async unlike(@Param('id') id: string, @GetUser() user: { id: string }) {
+    return this.jobService.unlikePublicJob(id, user.id);
   }
 
   @UseGuards(JwtGuard)

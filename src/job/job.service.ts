@@ -4,37 +4,26 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { JobStatus } from '@prisma/client';
+import { JobStatus, Prisma } from '@prisma/client';
+import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { CreateTestJobDto } from './dto/create-test-job.dto';
+import { ListGalleryDto } from './dto/list-gallery.dto';
 import { UpdateJobShareDto } from './dto/update-job-share.dto';
 
 type GallerySort = 'latest' | 'popular';
 
 @Injectable()
 export class JobService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly cloudinary: CloudinaryService,
+  ) {}
 
-  private normalizeTake(value: number | string | undefined, fallback = 20) {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return fallback;
-    }
-
-    return Math.min(Math.floor(parsed), 50);
-  }
-
-  private normalizePage(value: number | string | undefined, fallback = 1) {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return fallback;
-    }
-
-    return Math.floor(parsed);
-  }
-
-  private normalizeSort(value?: string): GallerySort {
-    return value === 'latest' ? 'latest' : 'popular';
-  }
+  private readonly TEST_DRAWING_PLACEHOLDER = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WnSUswAAAAASUVORK5CYII=',
+    'base64',
+  );
 
   private normalizeCaption(value?: string | null) {
     if (value == null) {
@@ -45,6 +34,12 @@ export class JobService {
     return trimmed ? trimmed : null;
   }
 
+  private galleryWhere: Prisma.JobWhereInput = {
+    isPublic: true,
+    status: JobStatus.COMPLETED,
+    outputFileId: { not: null },
+  };
+
   private mapPublicJob(job: {
     id: string;
     prompt: string | null;
@@ -54,9 +49,11 @@ export class JobService {
     sharedAt: Date | null;
     sharedCaption: string | null;
     viewCount: number;
+    likeCount: number;
     drawingFile: { url: string | null } | null;
     outputFile: { url: string | null } | null;
     user: { id: string; name: string | null; avatarUrl: string | null };
+    likes?: Array<{ userId: string }>;
   }) {
     return {
       id: job.id,
@@ -69,6 +66,8 @@ export class JobService {
       createdAt: job.createdAt,
       sharedAt: job.sharedAt,
       viewCount: job.viewCount,
+      likeCount: job.likeCount,
+      likedByMe: Array.isArray(job.likes) ? job.likes.length > 0 : false,
       creator: {
         id: job.user.id,
         name: job.user.name,
@@ -88,6 +87,7 @@ export class JobService {
     sharedAt: Date | null;
     sharedCaption: string | null;
     viewCount: number;
+    likeCount: number;
     drawingFile: { url: string | null } | null;
     outputFile: { url: string | null } | null;
   }) {
@@ -104,44 +104,29 @@ export class JobService {
       sharedAt: job.sharedAt,
       sharedCaption: job.sharedCaption,
       viewCount: job.viewCount,
+      likeCount: job.likeCount,
       canShare: job.status === JobStatus.COMPLETED && Boolean(job.outputFile?.url),
     };
   }
 
-  async listPublicJobs(
-    page?: number | string,
-    take?: number | string,
-    sort?: string,
-  ) {
-    const normalizedPage = this.normalizePage(page);
-    const normalizedTake = this.normalizeTake(take);
-    const normalizedSort = this.normalizeSort(sort);
-    const skip = (normalizedPage - 1) * normalizedTake;
-    const where = {
-      isPublic: true,
-      status: JobStatus.COMPLETED,
-      outputFileId: { not: null as null | string },
-    };
+  async listPublicJobs(query: ListGalleryDto, viewerId?: string) {
+    const skip = (query.page - 1) * query.take;
     const orderBy =
-      normalizedSort === 'latest'
-        ? [
-            { sharedAt: 'desc' as const },
-            { createdAt: 'desc' as const },
-            { viewCount: 'desc' as const },
-          ]
+      query.sort === 'latest'
+        ? [{ sharedAt: 'desc' as const }]
         : [
+            { likeCount: 'desc' as const },
             { viewCount: 'desc' as const },
             { sharedAt: 'desc' as const },
-            { createdAt: 'desc' as const },
           ];
 
     const [total, jobs] = await this.prisma.$transaction([
-      this.prisma.job.count({ where }),
+      this.prisma.job.count({ where: this.galleryWhere }),
       this.prisma.job.findMany({
-        where,
+        where: this.galleryWhere,
         orderBy,
         skip,
-        take: normalizedTake,
+        take: query.take,
         include: {
           user: {
             select: {
@@ -160,30 +145,36 @@ export class JobService {
               url: true,
             },
           },
+          ...(viewerId
+            ? {
+                likes: {
+                  where: { userId: viewerId },
+                  select: { userId: true },
+                },
+              }
+            : {}),
         },
       }),
     ]);
 
-    const totalPages = total === 0 ? 0 : Math.ceil(total / normalizedTake);
+    const totalPages = total === 0 ? 0 : Math.ceil(total / query.take);
 
     return {
       items: jobs.map((job) => this.mapPublicJob(job)),
-      page: normalizedPage,
-      take: normalizedTake,
+      page: query.page,
+      take: query.take,
       total,
       totalPages,
-      sort: normalizedSort,
-      hasMore: normalizedPage < totalPages,
+      sort: query.sort,
+      hasMore: skip + jobs.length < total,
     };
   }
 
-  async getPublicJobById(jobId: string) {
+  async getPublicJobById(jobId: string, viewerId?: string) {
     const job = await this.prisma.job.findFirst({
       where: {
         id: jobId,
-        isPublic: true,
-        status: JobStatus.COMPLETED,
-        outputFileId: { not: null },
+        ...this.galleryWhere,
       },
       include: {
         user: {
@@ -203,6 +194,14 @@ export class JobService {
             url: true,
           },
         },
+        ...(viewerId
+          ? {
+              likes: {
+                where: { userId: viewerId },
+                select: { userId: true },
+              },
+            }
+          : {}),
       },
     });
 
@@ -210,35 +209,19 @@ export class JobService {
       throw new NotFoundException('Shared creation not found');
     }
 
-    const viewedJob = await this.prisma.job.update({
+    await this.prisma.job.update({
       where: {
         id: job.id,
       },
       data: {
         viewCount: { increment: 1 },
       },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            avatarUrl: true,
-          },
-        },
-        drawingFile: {
-          select: {
-            url: true,
-          },
-        },
-        outputFile: {
-          select: {
-            url: true,
-          },
-        },
-      },
     });
 
-    return this.mapPublicJob(viewedJob);
+    return this.mapPublicJob({
+      ...job,
+      viewCount: job.viewCount + 1,
+    });
   }
 
   async getJobByIdForUser(jobId: string, userId: string) {
@@ -269,6 +252,132 @@ export class JobService {
     });
 
     return jobs.map((job) => this.mapOwnerJob(job));
+  }
+
+  async createTestUploadJob(
+    userId: string,
+    dto: CreateTestJobDto,
+    files: {
+      video?: Express.Multer.File;
+      drawing?: Express.Multer.File;
+    },
+  ) {
+    const videoFile = this.validateVideoFile(files.video);
+    const drawingFile = this.validateDrawingFile(files.drawing);
+    const now = new Date();
+    const prompt = dto.prompt?.trim() || null;
+    const motionPreset = dto.motionPreset?.trim() || 'manual_upload';
+    const isPublic = dto.isPublic ?? false;
+    const caption = this.normalizeCaption(dto.caption);
+
+    let uploadedDrawing:
+      | {
+          secureUrl: string;
+          publicId: string;
+          bytes: number;
+          format?: string;
+        }
+      | undefined;
+    let uploadedVideo:
+      | {
+          secureUrl: string;
+          publicId: string;
+          bytes: number;
+          format?: string;
+        }
+      | undefined;
+
+    try {
+      uploadedDrawing = await this.cloudinary.uploadBuffer({
+        buffer: drawingFile.buffer,
+        folder: 'test-drawings',
+        resource_type: 'image',
+      });
+
+      uploadedVideo = await this.cloudinary.uploadBuffer({
+        buffer: videoFile.buffer,
+        folder: 'test-outputs',
+        resource_type: 'video',
+      });
+
+      const uploadedDrawingAsset = uploadedDrawing;
+      const uploadedVideoAsset = uploadedVideo;
+
+      const createdJob = await this.prisma.$transaction(async (tx) => {
+        const drawing = await tx.fileObject.create({
+          data: {
+            userId,
+            kind: 'DRAWING',
+            status: 'READY',
+            bucket: 'cloudinary',
+            key: uploadedDrawingAsset.publicId,
+            url: uploadedDrawingAsset.secureUrl,
+            mimeType: drawingFile.mimetype,
+            sizeBytes: BigInt(uploadedDrawingAsset.bytes),
+          },
+        });
+
+        const output = await tx.fileObject.create({
+          data: {
+            userId,
+            kind: 'OUTPUT',
+            status: 'READY',
+            bucket: 'cloudinary',
+            key: uploadedVideoAsset.publicId,
+            url: uploadedVideoAsset.secureUrl,
+            mimeType: videoFile.mimetype,
+            sizeBytes: BigInt(uploadedVideoAsset.bytes),
+            durationMs: dto.durationMs ?? null,
+          },
+        });
+
+        return tx.job.create({
+          data: {
+            userId,
+            drawingFileId: drawing.id,
+            outputFileId: output.id,
+            status: JobStatus.COMPLETED,
+            providerName: 'MANUAL_UPLOAD',
+            providerMeta: {
+              source: 'test-upload',
+              uploadedManually: true,
+            } satisfies Prisma.InputJsonValue,
+            prompt,
+            motionPreset,
+            durationMs: dto.durationMs ?? null,
+            watermark: false,
+            startedAt: now,
+            finishedAt: now,
+            isPublic,
+            sharedCaption: isPublic ? caption ?? null : null,
+            sharedAt: isPublic ? now : null,
+          },
+          include: {
+            drawingFile: true,
+            outputFile: true,
+          },
+        });
+      });
+
+      return {
+        message: 'Test upload job created successfully',
+        job: this.mapOwnerJob(createdJob),
+      };
+    } catch (error) {
+      if (uploadedDrawing) {
+        await this.cloudinary
+          .destroyAsset(uploadedDrawing.publicId, 'image')
+          .catch(() => undefined);
+      }
+
+      if (uploadedVideo) {
+        await this.cloudinary
+          .destroyAsset(uploadedVideo.publicId, 'video')
+          .catch(() => undefined);
+      }
+
+      throw error;
+    }
   }
 
   async updateJobSharing(
@@ -322,6 +431,160 @@ export class JobService {
       },
     });
 
-    return this.mapOwnerJob(updated);
+    return {
+      id: updated.id,
+      isPublic: updated.isPublic,
+      sharedCaption: updated.sharedCaption,
+      sharedAt: updated.sharedAt,
+      viewCount: updated.viewCount,
+      likeCount: updated.likeCount,
+      canShare:
+        updated.status === JobStatus.COMPLETED && Boolean(updated.outputFile?.url),
+    };
+  }
+
+  async likePublicJob(jobId: string, userId: string) {
+    await this.ensurePublicJob(jobId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.jobLike.findUnique({
+        where: {
+          jobId_userId: {
+            jobId,
+            userId,
+          },
+        },
+      });
+
+      if (existing) {
+        return;
+      }
+
+      await tx.jobLike.create({
+        data: {
+          jobId,
+          userId,
+        },
+      });
+
+      await tx.job.update({
+        where: { id: jobId },
+        data: {
+          likeCount: {
+            increment: 1,
+          },
+        },
+      });
+    });
+
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      select: { likeCount: true },
+    });
+
+    return {
+      jobId,
+      liked: true,
+      likeCount: job?.likeCount ?? 0,
+    };
+  }
+
+  async unlikePublicJob(jobId: string, userId: string) {
+    await this.ensurePublicJob(jobId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.jobLike.findUnique({
+        where: {
+          jobId_userId: {
+            jobId,
+            userId,
+          },
+        },
+      });
+
+      if (!existing) {
+        return;
+      }
+
+      await tx.jobLike.delete({
+        where: {
+          jobId_userId: {
+            jobId,
+            userId,
+          },
+        },
+      });
+
+      await tx.job.update({
+        where: { id: jobId },
+        data: {
+          likeCount: {
+            decrement: 1,
+          },
+        },
+      });
+    });
+
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      select: { likeCount: true },
+    });
+
+    return {
+      jobId,
+      liked: false,
+      likeCount: job?.likeCount ?? 0,
+    };
+  }
+
+  private async ensurePublicJob(jobId: string) {
+    const job = await this.prisma.job.findFirst({
+      where: {
+        id: jobId,
+        ...this.galleryWhere,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Public animation not found');
+    }
+  }
+
+  private validateVideoFile(file?: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException('No video provided');
+    }
+
+    if (!file.mimetype?.startsWith('video/')) {
+      throw new BadRequestException('Only video uploads are allowed for video');
+    }
+
+    if (!file.buffer) {
+      throw new BadRequestException('Video file buffer is missing');
+    }
+
+    return file;
+  }
+
+  private validateDrawingFile(file?: Express.Multer.File) {
+    if (!file) {
+      return {
+        buffer: this.TEST_DRAWING_PLACEHOLDER,
+        mimetype: 'image/png',
+      } as Express.Multer.File;
+    }
+
+    if (!file.mimetype?.startsWith('image/')) {
+      throw new BadRequestException('Only image uploads are allowed for drawing');
+    }
+
+    if (!file.buffer) {
+      throw new BadRequestException('Drawing file buffer is missing');
+    }
+
+    return file;
   }
 }
