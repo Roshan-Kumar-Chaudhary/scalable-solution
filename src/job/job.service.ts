@@ -18,7 +18,7 @@ export class JobService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
-  ) {}
+  ) { }
 
   private readonly TEST_DRAWING_PLACEHOLDER = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WnSUswAAAAASUVORK5CYII=',
@@ -114,15 +114,15 @@ export class JobService {
     const orderBy =
       query.sort === 'latest'
         ? [
-            { sharedAt: 'desc' as const },
-            { createdAt: 'desc' as const },
-          ]
+          { sharedAt: 'desc' as const },
+          { createdAt: 'desc' as const },
+        ]
         : [
-            { likeCount: 'desc' as const },
-            { viewCount: 'desc' as const },
-            { sharedAt: 'desc' as const },
-            { createdAt: 'desc' as const },
-          ];
+          { likeCount: 'desc' as const },
+          { viewCount: 'desc' as const },
+          { sharedAt: 'desc' as const },
+          { createdAt: 'desc' as const },
+        ];
 
     const [total, jobs] = await this.prisma.$transaction([
       this.prisma.job.count({ where: this.galleryWhere }),
@@ -151,11 +151,11 @@ export class JobService {
           },
           ...(viewerId
             ? {
-                likes: {
-                  where: { userId: viewerId },
-                  select: { userId: true },
-                },
-              }
+              likes: {
+                where: { userId: viewerId },
+                select: { userId: true },
+              },
+            }
             : {}),
         },
       }),
@@ -210,11 +210,11 @@ export class JobService {
         },
         ...(viewerId
           ? {
-              likes: {
-                where: { userId: viewerId },
-                select: { userId: true },
-              },
-            }
+            likes: {
+              where: { userId: viewerId },
+              select: { userId: true },
+            },
+          }
           : {}),
       },
     });
@@ -286,19 +286,19 @@ export class JobService {
 
     let uploadedDrawing:
       | {
-          secureUrl: string;
-          publicId: string;
-          bytes: number;
-          format?: string;
-        }
+        secureUrl: string;
+        publicId: string;
+        bytes: number;
+        format?: string;
+      }
       | undefined;
     let uploadedVideo:
       | {
-          secureUrl: string;
-          publicId: string;
-          bytes: number;
-          format?: string;
-        }
+        secureUrl: string;
+        publicId: string;
+        bytes: number;
+        format?: string;
+      }
       | undefined;
 
     try {
@@ -502,6 +502,45 @@ export class JobService {
       likeCount: job?.likeCount ?? 0,
     };
   }
+
+  // Returns only creations the user has actually shared publicly.
+  async listJobsofMyPublishedVideo(userId: string, page = 1, take = 50) {
+    const skip = (page - 1) * take;
+    const where: Prisma.JobWhereInput = {
+      userId,
+      isPublic: true,
+      sharedAt: { not: null },
+      status: JobStatus.COMPLETED,
+      outputFileId: { not: null },
+    };
+
+    const [total, jobs] = await this.prisma.$transaction([
+      this.prisma.job.count({ where }),
+      this.prisma.job.findMany({
+        where,
+        orderBy: [
+          { sharedAt: 'desc' },
+          { createdAt: 'desc' },
+        ],
+        include: {
+          drawingFile: true,
+          outputFile: true,
+        },
+        skip,
+        take,
+      }),
+    ]);
+
+    return {
+      items: jobs.map((job) => this.mapOwnerJob(job)),
+      page,
+      take,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / take),
+      hasMore: skip + jobs.length < total,
+    };
+  }
+
 
   async unlikePublicJob(jobId: string, userId: string) {
     await this.ensurePublicJob(jobId);

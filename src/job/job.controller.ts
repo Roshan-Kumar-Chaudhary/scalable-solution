@@ -54,6 +54,7 @@ import {
   UploadedFiles,
   UseGuards,
   UseInterceptors,
+  ValidationPipe,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
@@ -62,6 +63,7 @@ import { GetUser } from 'src/auth/decorator';
 import { JwtGuard, OptionalJwtGuard } from 'src/auth/guard';
 import { CreateTestJobDto } from './dto/create-test-job.dto';
 import { JobService } from './job.service';
+import { ListPublishedJobsDto } from './dto/list-published-jobs.dto';
 import { UpdateJobShareDto } from './dto/update-job-share.dto';
 import { ListGalleryDto } from './dto/list-gallery.dto';
 
@@ -158,6 +160,16 @@ export class JobsController {
     @Body() dto: UpdateJobShareDto,
   ) {
     return this.jobService.updateJobSharing(id, user.id, dto);
+  }
+
+  @UseGuards(JwtGuard)
+  @Get('list-published')
+  async listJobsofMyPublishedVideo(
+    @GetUser() user: { id: string },
+    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    query: ListPublishedJobsDto,
+  ) {
+    return this.jobService.listJobsofMyPublishedVideo(user.id, query.page, query.take);
   }
 
   @UseGuards(JwtGuard)
