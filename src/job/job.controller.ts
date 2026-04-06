@@ -122,6 +122,16 @@ export class JobsController {
   }
 
   @UseGuards(OptionalJwtGuard)
+  @Get('gallery/new')
+  async newestGallery(
+    @Query() query: ListGalleryDto,
+    @Req() req: Request,
+  ) {
+    const viewer = req.user as { id: string } | undefined;
+    return this.jobService.listNewestPublicJobs(query, viewer?.id);
+  }
+
+  @UseGuards(OptionalJwtGuard)
   @Get('gallery/:id')
   async publicJob(@Param('id') id: string, @Req() req: Request) {
     const viewer = req.user as { id: string } | undefined;

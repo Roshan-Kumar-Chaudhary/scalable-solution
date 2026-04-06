@@ -113,11 +113,15 @@ export class JobService {
     const skip = (query.page - 1) * query.take;
     const orderBy =
       query.sort === 'latest'
-        ? [{ sharedAt: 'desc' as const }]
+        ? [
+            { sharedAt: 'desc' as const },
+            { createdAt: 'desc' as const },
+          ]
         : [
             { likeCount: 'desc' as const },
             { viewCount: 'desc' as const },
             { sharedAt: 'desc' as const },
+            { createdAt: 'desc' as const },
           ];
 
     const [total, jobs] = await this.prisma.$transaction([
@@ -168,6 +172,16 @@ export class JobService {
       sort: query.sort,
       hasMore: skip + jobs.length < total,
     };
+  }
+
+  async listNewestPublicJobs(query: ListGalleryDto, viewerId?: string) {
+    return this.listPublicJobs(
+      {
+        ...query,
+        sort: 'latest',
+      },
+      viewerId,
+    );
   }
 
   async getPublicJobById(jobId: string, viewerId?: string) {
