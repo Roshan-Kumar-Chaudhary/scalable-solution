@@ -11,6 +11,7 @@ import { JobModule } from './job/job.module';
 import { BullBoardModule } from './queue/bull/bullboard.module';
 import { BillingModuleModule } from './billing-module/billing-module.module';
 import { ErrorLogModule } from './error-log/error-log.module';
+import { RequestLogModule } from './request-log/request-log.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { ErrorLogModule } from './error-log/error-log.module';
     BullBoardModule,
     BillingModuleModule,
     ErrorLogModule,
+    RequestLogModule,
   ],
   controllers: [],
 })

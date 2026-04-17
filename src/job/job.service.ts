@@ -1,6 +1,7 @@
 // src/job/job.service.ts
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -266,6 +267,72 @@ export class JobService {
     });
 
     return jobs.map((job) => this.mapOwnerJob(job));
+  }
+
+  async deleteFailedJob(jobId: string, userId: string) {
+    const job = await this.prisma.job.findFirst({
+      where: {
+        id: jobId,
+        userId,
+      },
+      include: {
+        drawingFile: true,
+        outputFile: true,
+      },
+    });
+
+    if (!job) {
+      throw new NotFoundException('Job not found');
+    }
+
+    if (job.status !== JobStatus.FAILED) {
+      throw new ConflictException('Only failed jobs can be deleted');
+    }
+
+    const assetsToDelete = [
+      job.drawingFile
+        ? {
+            publicId: job.drawingFile.key,
+            resourceType: 'image' as const,
+          }
+        : null,
+      job.outputFile
+        ? {
+            publicId: job.outputFile.key,
+            resourceType: 'video' as const,
+          }
+        : null,
+    ].filter((asset): asset is { publicId: string; resourceType: 'image' | 'video' } =>
+      Boolean(asset?.publicId),
+    );
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.job.delete({
+        where: {
+          id: job.id,
+        },
+      });
+
+      const fileIds = [job.drawingFileId, job.outputFileId].filter(
+        (fileId): fileId is string => Boolean(fileId),
+      );
+
+      if (fileIds.length > 0) {
+        await tx.fileObject.deleteMany({
+          where: {
+            id: {
+              in: fileIds,
+            },
+          },
+        });
+      }
+    });
+
+    await Promise.allSettled(
+      assetsToDelete.map((asset) =>
+        this.cloudinary.destroyAsset(asset.publicId, asset.resourceType),
+      ),
+    );
   }
 
   async createTestUploadJob(

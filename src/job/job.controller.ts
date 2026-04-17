@@ -46,6 +46,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Query,
@@ -170,6 +172,16 @@ export class JobsController {
     query: ListPublishedJobsDto,
   ) {
     return this.jobService.listJobsofMyPublishedVideo(user.id, query.page, query.take);
+  }
+
+  @UseGuards(JwtGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Delete(':id')
+  async deleteFailedJob(
+    @Param('id') id: string,
+    @GetUser() user: { id: string },
+  ) {
+    await this.jobService.deleteFailedJob(id, user.id);
   }
 
   @UseGuards(JwtGuard)

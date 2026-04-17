@@ -142,3 +142,27 @@ Notes:
 - `ARK_API_KEY` is supported directly by the provider client.
 - `SEEDANCE_API_KEY` also works if you prefer to keep the older env name.
 - Premium requests can now ask for `1080p` in addition to `480p` and `720p`.
+
+## Request logs
+
+The API now records incoming Nest HTTP requests in the existing `AuditLog` table.
+
+Available endpoints:
+
+- `GET /request-logs` to list recent request logs
+- `GET /request-logs/:id` to inspect one request log
+
+Query parameters for `GET /request-logs`:
+
+- `page` default `1`
+- `take` default `20`, max `100`
+- `method` such as `GET` or `POST`
+- `path` partial URL path match
+- `search` partial match on method or path
+- `scope=all` for `ADMIN` and `SUPPORT` users
+
+Notes:
+
+- Regular users only see their own authenticated request logs.
+- `ADMIN` and `SUPPORT` users can use `scope=all` to inspect everything.
+- Sensitive keys such as tokens, cookies, passwords, and secrets are redacted.
