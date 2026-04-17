@@ -123,3 +123,22 @@ Example report payload:
   "stack": "Error: Stripe webhook failed ..."
 }
 ```
+
+## BytePlus Ark image-to-video setup
+
+The project already exposes image-to-video endpoints through `POST /art/create`
+for authenticated users and `POST /art/guest-create` for guest usage.
+
+Set these environment variables before running the API worker:
+
+```bash
+ARK_API_KEY=your_byteplus_ark_key
+SEEDANCE_API_URL=https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks
+SEEDANCE_MODEL=seedance-1-0-pro-fast-251015
+```
+
+Notes:
+
+- `ARK_API_KEY` is supported directly by the provider client.
+- `SEEDANCE_API_KEY` also works if you prefer to keep the older env name.
+- Premium requests can now ask for `1080p` in addition to `480p` and `720p`.

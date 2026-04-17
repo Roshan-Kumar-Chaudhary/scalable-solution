@@ -33,8 +33,8 @@ export class CreateArtOptionsDto {
 
   @IsOptional()
   @Transform(({ value }) => (value === '760p' ? '720p' : value))
-  @IsIn(['480p', '720p'])
-  resolution?: '480p' | '720p';
+  @IsIn(['480p', '720p', '1080p'])
+  resolution?: '480p' | '720p' | '1080p';
 
   @IsOptional()
   @IsBoolean()

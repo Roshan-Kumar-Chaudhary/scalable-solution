@@ -8,24 +8,35 @@ type QueryTaskResponse = {
   id: string;
   status?: string;
   state?: string;
-  content?: {
+  data?: {
+    status?: string;
+    state?: string;
+    content?: {
+      video_url?: string;
+    };
     video_url?: string;
   };
+  content?: {
+    video_url?: string;
+    video_url_list?: string[];
+  };
   video_url?: string;
+  output_url?: string;
   error?: unknown;
 };
 
-const SEEDANCE_API_URL = process.env.SEEDANCE_API_URL;
-const SEEDANCE_API_KEY = process.env.SEEDANCE_API_KEY;
+const DEFAULT_SEEDANCE_API_URL =
+  'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks';
+const SEEDANCE_API_URL =
+  process.env.SEEDANCE_API_URL ||
+  process.env.ARK_SEEDANCE_API_URL ||
+  DEFAULT_SEEDANCE_API_URL;
+const SEEDANCE_API_KEY = process.env.SEEDANCE_API_KEY || process.env.ARK_API_KEY;
 const DEFAULT_SEEDANCE_MODEL =
   process.env.SEEDANCE_MODEL || 'seedance-1-0-pro-fast-251015';
 
-if (!SEEDANCE_API_URL) {
-  throw new Error('SEEDANCE_API_URL is missing');
-}
-
 if (!SEEDANCE_API_KEY) {
-  throw new Error('SEEDANCE_API_KEY is missing');
+  throw new Error('SEEDANCE_API_KEY or ARK_API_KEY is missing');
 }
 
 export class SeedanceApiError extends Error {
@@ -48,11 +59,33 @@ function buildQueryTaskUrl(taskId: string) {
 }
 
 function normalizeStatus(data: QueryTaskResponse): string {
-  return (data.status || data.state || '').toUpperCase();
+  return (data.status || data.state || data.data?.status || data.data?.state || '').toUpperCase();
 }
 
 function extractVideoUrl(data: QueryTaskResponse): string | null {
-  return data.content?.video_url || data.video_url || null;
+  return (
+    data.content?.video_url ||
+    data.content?.video_url_list?.[0] ||
+    data.video_url ||
+    data.output_url ||
+    data.data?.content?.video_url ||
+    data.data?.video_url ||
+    null
+  );
+}
+
+function buildPromptText(params: {
+  prompt: string;
+  durationMs: number;
+  resolution: '480p' | '720p' | '1080p';
+}) {
+  const durationSeconds = Math.max(
+    2,
+    Math.min(12, Math.round(params.durationMs / 1000)),
+  );
+
+  const trimmedPrompt = params.prompt.trim();
+  return `${trimmedPrompt} --resolution ${params.resolution} --duration ${durationSeconds} --camerafixed false`;
 }
 
 async function createSeedanceTask(params: {
@@ -60,18 +93,17 @@ async function createSeedanceTask(params: {
   imageUrl: string;
   durationMs: number;
   prompt: string;
-  resolution: '480p' | '720p';
+  resolution: '480p' | '720p' | '1080p';
   referenceImageUrl?: string;
 }) {
-  const durationSeconds = Math.max(
-    2,
-    Math.min(12, Math.round(params.durationMs / 1000)),
-  );
-
   const content = [
     {
       type: 'text',
-      text: params.prompt,
+      text: buildPromptText({
+        prompt: params.prompt,
+        durationMs: params.durationMs,
+        resolution: params.resolution,
+      }),
     },
     {
       type: 'image_url',
@@ -93,10 +125,6 @@ async function createSeedanceTask(params: {
   const payload = {
     model: params.model,
     content,
-    duration: durationSeconds,
-    resolution: params.resolution,
-    ratio: '16:9',
-    watermark: true,
   };
 
   let res: Awaited<ReturnType<typeof axios.post<CreateTaskResponse>>>;
@@ -132,6 +160,7 @@ async function waitForSeedanceVideo(taskId: string) {
     try {
       res = await axios.get<QueryTaskResponse>(buildQueryTaskUrl(taskId), {
         headers: {
+          'Content-Type': 'application/json',
           Authorization: `Bearer ${SEEDANCE_API_KEY}`,
         },
         timeout: 120000,
@@ -180,7 +209,7 @@ export async function callSeedance(params: {
   durationMs: number;
   prompt?: string;
   model?: string;
-  resolution?: '480p' | '720p';
+  resolution?: '480p' | '720p' | '1080p';
   audioEnabled?: boolean;
   referenceImageUrl?: string;
 }) {

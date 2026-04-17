@@ -19,7 +19,7 @@ type NormalizedCreationOptions = {
   tier: CreationTier;
   prompt: string | null;
   durationMs: number;
-  resolution: '480p' | '720p';
+  resolution: '480p' | '720p' | '1080p';
   audioEnabled: boolean;
   referenceImageUrl?: string;
   model: string;
@@ -38,9 +38,12 @@ export class ArtService {
   private readonly FREE_ALLOWED_DURATIONS = [3000, 4000];
   private readonly PREMIUM_ALLOWED_DURATIONS = [3000, 4000, 5000, 6000];
   private readonly FREE_ALLOWED_RESOLUTIONS: Array<'480p'> = ['480p'];
-  private readonly PREMIUM_ALLOWED_RESOLUTIONS: Array<'480p' | '720p'> = [
+  private readonly PREMIUM_ALLOWED_RESOLUTIONS: Array<
+    '480p' | '720p' | '1080p'
+  > = [
     '480p',
     '720p',
+    '1080p',
   ];
 
   private startOfTodayUtc(): Date {

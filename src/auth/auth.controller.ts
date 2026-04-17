@@ -31,7 +31,6 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Post('google')
   google(@Body() dto: GoogleAuthDto) {
-    console.log(dto.id_token);
     return this.authService.googleSignin(dto);
   }
 
