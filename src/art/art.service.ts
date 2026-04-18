@@ -20,6 +20,7 @@ type NormalizedCreationOptions = {
   prompt: string | null;
   durationMs: number;
   resolution: '480p' | '720p' | '1080p';
+  quantity: 1;
   audioEnabled: boolean;
   referenceImageUrl?: string;
   model: string;
@@ -123,6 +124,9 @@ export class ArtService {
           allowed: true,
           maxCount: 1,
         },
+        buildQuantity: {
+          fixed: 1,
+        },
       };
     }
 
@@ -140,6 +144,9 @@ export class ArtService {
       referenceImage: {
         allowed: false,
         maxCount: 0,
+      },
+      buildQuantity: {
+        fixed: 1,
       },
     };
   }
@@ -221,6 +228,7 @@ export class ArtService {
             prompt: options.prompt,
             providerMeta: {
               resolution: options.resolution,
+              quantity: options.quantity,
               audioEnabled: options.audioEnabled,
               referenceImageUrl: options.referenceImageUrl ?? null,
               tier: options.tier,
@@ -409,6 +417,7 @@ export class ArtService {
       prompt,
       durationMs,
       resolution,
+      quantity: 1,
       audioEnabled,
       model: this.resolveModel({
         tier,
@@ -449,6 +458,7 @@ export class ArtService {
       prompt: options.prompt,
       durationMs: options.durationMs,
       resolution: options.resolution,
+      quantity: options.quantity,
       audioEnabled: options.audioEnabled,
       hasReferenceImage: Boolean(options.referenceImageUrl),
     };

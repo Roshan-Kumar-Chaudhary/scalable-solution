@@ -41,6 +41,7 @@ async function processor(bullJob: Job) {
       dbJob.providerMeta && typeof dbJob.providerMeta === 'object'
         ? (dbJob.providerMeta as {
             resolution?: '480p' | '720p' | '1080p';
+            quantity?: number;
             audioEnabled?: boolean;
             referenceImageUrl?: string | null;
             model?: string;
@@ -52,6 +53,7 @@ async function processor(bullJob: Job) {
       durationMs: dbJob.durationMs ?? 6000,
       prompt: dbJob.prompt ?? undefined,
       resolution: providerMeta?.resolution ?? '480p',
+      quantity: 1,
       audioEnabled: providerMeta?.audioEnabled ?? false,
       referenceImageUrl: providerMeta?.referenceImageUrl ?? undefined,
       model: providerMeta?.model ?? undefined,

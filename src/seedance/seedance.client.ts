@@ -94,6 +94,7 @@ async function createSeedanceTask(params: {
   durationMs: number;
   prompt: string;
   resolution: '480p' | '720p' | '1080p';
+  quantity: 1;
   referenceImageUrl?: string;
 }) {
   const content = [
@@ -210,6 +211,7 @@ export async function callSeedance(params: {
   prompt?: string;
   model?: string;
   resolution?: '480p' | '720p' | '1080p';
+  quantity?: number;
   audioEnabled?: boolean;
   referenceImageUrl?: string;
 }) {
@@ -224,6 +226,7 @@ export async function callSeedance(params: {
     durationMs: params.durationMs,
     prompt,
     resolution: params.resolution || '480p',
+    quantity: 1,
     referenceImageUrl: params.referenceImageUrl,
   });
 
