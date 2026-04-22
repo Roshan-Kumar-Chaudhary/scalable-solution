@@ -111,6 +111,29 @@ model FeatureUsage {
   @@index([device_id])
 }
 
+model GuestArtTask {
+  id            String   @id @default(uuid())
+  providerTaskId String  @unique
+  deviceId      String
+  featureUsageId String
+  prompt        String?
+  durationMs    Int
+  resolution    String
+  model         String
+  status        String   @default("PROCESSING")
+  providerStatus String?
+  videoUrl      String?
+  errorMessage  String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  completedAt   DateTime?
+  failedAt      DateTime?
+
+  @@index([deviceId, createdAt])
+  @@index([featureUsageId, createdAt])
+  @@index([status, createdAt])
+}
+
 model User {
   id            String     @id @default(uuid())
   email         String     @unique

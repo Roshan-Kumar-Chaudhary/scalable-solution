@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Param,
   Post,
   Query,
   UploadedFiles,
@@ -15,6 +16,7 @@ import { User } from '@prisma/client';
 import { ArtService } from './art.service';
 import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
 import { CreateArtOptionsDto } from './dto/art-toption.dto';
+import { GuestTaskStatusDto } from './dto/guest-task-status.dto';
 
 @Controller('art')
 export class ArtController {
@@ -61,5 +63,10 @@ export class ArtController {
       dto,
       files.referenceMedia?.[0],
     );
+  }
+
+  @Get('guest-status/:taskId')
+  async getGuestStatus(@Param('taskId') taskId: string, @Query() dto: GuestTaskStatusDto) {
+    return this.artService.getGuestTaskStatus(taskId, dto);
   }
 }

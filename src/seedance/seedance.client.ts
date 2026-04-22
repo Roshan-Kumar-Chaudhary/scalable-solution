@@ -25,6 +25,14 @@ type QueryTaskResponse = {
   error?: unknown;
 };
 
+export type SeedanceTaskSnapshot = {
+  taskId: string;
+  status: 'PROCESSING' | 'COMPLETED' | 'FAILED';
+  providerStatus: string | null;
+  videoUrl: string | null;
+  error: unknown;
+};
+
 const DEFAULT_SEEDANCE_API_URL =
   'https://ark.ap-southeast.bytepluses.com/api/v3/contents/generations/tasks';
 const SEEDANCE_API_URL =
@@ -88,11 +96,19 @@ function buildPromptText(params: {
   return `${trimmedPrompt} --resolution ${params.resolution} --duration ${durationSeconds} --camerafixed false`;
 }
 
-async function createSeedanceTask(params: {
+function resolvePrompt(prompt?: string) {
+  return (
+    prompt ||
+    process.env.SEEDANCE_PROMPT ||
+    'Create a 5-second animation of a given art. The art should have smooth movements and the background should be vibrant and lively.'
+  );
+}
+
+export async function createSeedanceTask(params: {
   model: string;
   imageUrl: string;
   durationMs: number;
-  prompt: string;
+  prompt?: string;
   resolution: '480p' | '720p' | '1080p';
   quantity: 1;
   referenceImageUrl?: string;
@@ -101,7 +117,7 @@ async function createSeedanceTask(params: {
     {
       type: 'text',
       text: buildPromptText({
-        prompt: params.prompt,
+        prompt: resolvePrompt(params.prompt),
         durationMs: params.durationMs,
         resolution: params.resolution,
       }),
@@ -151,51 +167,85 @@ async function createSeedanceTask(params: {
   return res.data.id;
 }
 
+export async function getSeedanceTaskStatus(
+  taskId: string,
+): Promise<SeedanceTaskSnapshot> {
+  let res: Awaited<ReturnType<typeof axios.get<QueryTaskResponse>>>;
+
+  try {
+    res = await axios.get<QueryTaskResponse>(buildQueryTaskUrl(taskId), {
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${SEEDANCE_API_KEY}`,
+      },
+      timeout: 120000,
+    });
+  } catch (error) {
+    throw toSeedanceApiError(error);
+  }
+
+  const data = res.data;
+  const status = normalizeStatus(data);
+  const videoUrl = extractVideoUrl(data);
+
+  if (
+    status === 'FAILED' ||
+    status === 'ERROR' ||
+    status === 'EXPIRED' ||
+    status === 'CANCELLED'
+  ) {
+    return {
+      taskId,
+      status: 'FAILED',
+      providerStatus: status || null,
+      videoUrl: null,
+      error: data.error ?? data,
+    };
+  }
+
+  if (
+    status === 'SUCCEEDED' ||
+    status === 'SUCCESS' ||
+    (videoUrl && !['FAILED', 'ERROR', 'EXPIRED', 'CANCELLED'].includes(status))
+  ) {
+    return {
+      taskId,
+      status: 'COMPLETED',
+      providerStatus: status || null,
+      videoUrl,
+      error: null,
+    };
+  }
+
+  return {
+    taskId,
+    status: 'PROCESSING',
+    providerStatus: status || null,
+    videoUrl: null,
+    error: null,
+  };
+}
+
 async function waitForSeedanceVideo(taskId: string) {
   const maxAttempts = 60;
   const pollIntervalMs = 10000;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    let res: Awaited<ReturnType<typeof axios.get<QueryTaskResponse>>>;
+    const snapshot = await getSeedanceTaskStatus(taskId);
 
-    try {
-      res = await axios.get<QueryTaskResponse>(buildQueryTaskUrl(taskId), {
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${SEEDANCE_API_KEY}`,
-        },
-        timeout: 120000,
-      });
-    } catch (error) {
-      throw toSeedanceApiError(error);
-    }
-
-    const data = res.data;
-    const status = normalizeStatus(data);
-    const videoUrl = extractVideoUrl(data);
-
-    if (
-      status === 'SUCCEEDED' ||
-      status === 'SUCCESS' ||
-      (videoUrl && !['FAILED', 'ERROR', 'EXPIRED'].includes(status))
-    ) {
-      if (!videoUrl) {
+    if (snapshot.status === 'COMPLETED') {
+      if (!snapshot.videoUrl) {
         throw new Error(
-          `Seedance task succeeded but no video_url found. Got: ${JSON.stringify(data)}`,
+          `Seedance task succeeded but no video_url found. taskId=${taskId}`,
         );
       }
 
-      return videoUrl;
+      return snapshot.videoUrl;
     }
 
-    if (
-      status === 'FAILED' ||
-      status === 'ERROR' ||
-      status === 'EXPIRED' ||
-      status === 'CANCELLED'
-    ) {
+    if (snapshot.status === 'FAILED') {
       throw new Error(
-        `Seedance task failed. taskId=${taskId}, response=${JSON.stringify(data)}`,
+        `Seedance task failed. taskId=${taskId}, response=${JSON.stringify(snapshot.error)}`,
       );
     }
 
@@ -215,16 +265,11 @@ export async function callSeedance(params: {
   audioEnabled?: boolean;
   referenceImageUrl?: string;
 }) {
-  const prompt =
-    params.prompt ||
-    process.env.SEEDANCE_PROMPT ||
-    'Create a 5-second animation of a given art. The art should have smooth movements and the background should be vibrant and lively.';
-
   const taskId = await createSeedanceTask({
     model: params.model || DEFAULT_SEEDANCE_MODEL,
     imageUrl: params.imageUrl,
     durationMs: params.durationMs,
-    prompt,
+    prompt: params.prompt,
     resolution: params.resolution || '480p',
     quantity: 1,
     referenceImageUrl: params.referenceImageUrl,

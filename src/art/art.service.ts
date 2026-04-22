@@ -3,6 +3,7 @@ import {
   Injectable,
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -11,7 +12,12 @@ import { animationQueue } from 'src/queue/animation.queue';
 import { Plan, Prisma, User } from '@prisma/client';
 import { CreateArtOptionsDto } from './dto/art-toption.dto';
 import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
-import { callSeedance, SeedanceApiError } from 'src/seedance/seedance.client';
+import { GuestTaskStatusDto } from './dto/guest-task-status.dto';
+import {
+  createSeedanceTask,
+  getSeedanceTaskStatus,
+  SeedanceApiError,
+} from 'src/seedance/seedance.client';
 
 type CreationTier = 'GUEST' | 'FREE' | 'PREMIUM';
 
@@ -25,6 +31,11 @@ type NormalizedCreationOptions = {
   referenceImageUrl?: string;
   model: string;
 };
+
+type AnonymousDeviceIdentity = Pick<
+  UnAuthorizedArtsDTO,
+  'DeviceId' | 'MacAddress' | 'IpAddress'
+>;
 
 @Injectable()
 export class ArtService {
@@ -285,26 +296,111 @@ export class ArtService {
     const reservation = await this.reserveAnonymousAttempt(dto);
 
     try {
-      const { taskId, videoUrl } = await callSeedance({
+      const taskId = await createSeedanceTask({
         imageUrl: this.buildDataUrl(mediaFile),
         durationMs: options.durationMs,
         prompt: options.prompt ?? undefined,
         resolution: options.resolution,
         model: options.model,
+        quantity: 1,
+      });
+
+      await this.prisma.guestArtTask.create({
+        data: {
+          providerTaskId: taskId,
+          deviceId: reservation.deviceId,
+          featureUsageId: reservation.usageId,
+          prompt: options.prompt,
+          durationMs: options.durationMs,
+          resolution: options.resolution,
+          model: options.model,
+          status: 'PROCESSING',
+          providerStatus: 'SUBMITTED',
+        },
       });
 
       return {
         taskId,
-        status: 'COMPLETED',
-        videoUrl,
+        status: 'PROCESSING',
+        videoUrl: null,
         guest: true,
-        persisted: false,
+        persisted: true,
+        pollUrl: `/art/guest-status/${taskId}`,
         options: this.toPublicOptions(options),
       };
     } catch (error) {
       await this.releaseAnonymousAttempt(reservation.usageId);
       throw this.toGuestGenerationException(error);
     }
+  }
+
+  async getGuestTaskStatus(taskId: string, dto: GuestTaskStatusDto) {
+    const device = await this.getAnonymousDevice(dto);
+    const task = await this.prisma.guestArtTask.findFirst({
+      where: {
+        providerTaskId: taskId,
+        deviceId: device.id,
+      },
+    });
+
+    if (!task) {
+      throw new NotFoundException('Guest task not found');
+    }
+
+    if (task.status === 'COMPLETED' || task.status === 'FAILED') {
+      return this.toPublicGuestTask(task);
+    }
+
+    let snapshot;
+
+    try {
+      snapshot = await getSeedanceTaskStatus(task.providerTaskId);
+    } catch (error) {
+      throw this.toGuestGenerationException(error);
+    }
+
+    if (snapshot.status === 'COMPLETED') {
+      const updated = await this.prisma.guestArtTask.update({
+        where: {
+          providerTaskId: task.providerTaskId,
+        },
+        data: {
+          status: 'COMPLETED',
+          providerStatus: snapshot.providerStatus ?? undefined,
+          videoUrl: snapshot.videoUrl,
+          errorMessage: null,
+          completedAt: new Date(),
+          failedAt: null,
+        },
+      });
+
+      return this.toPublicGuestTask(updated);
+    }
+
+    if (snapshot.status === 'FAILED') {
+      const updated = await this.markGuestTaskFailed(
+        task.providerTaskId,
+        task.featureUsageId,
+        this.stringifyGuestTaskError(snapshot.error),
+        snapshot.providerStatus,
+      );
+
+      return this.toPublicGuestTask(updated);
+    }
+
+    const updated =
+      snapshot.providerStatus && snapshot.providerStatus !== task.providerStatus
+        ? await this.prisma.guestArtTask.update({
+            where: {
+              providerTaskId: task.providerTaskId,
+            },
+            data: {
+              providerStatus: snapshot.providerStatus,
+            },
+          })
+        : task;
+
+    return this.toPublicGuestTask(updated);
   }
 
   private validateImageFile(file?: Express.Multer.File): Express.Multer.File {
@@ -433,7 +529,11 @@ export class ArtService {
     hasReferenceImage: boolean;
   }) {
     if (params.tier === 'GUEST') {
-      return process.env.SEEDANCE_GUEST_MODEL || 'seedance-1-0-lite-i2v-250428';
+      return (
+        process.env.SEEDANCE_GUEST_MODEL ||
+        process.env.SEEDANCE_MODEL ||
+        'seedance-1-0-pro-fast-251015'
+      );
     }
 
     if (params.audioEnabled) {
@@ -461,6 +561,36 @@ export class ArtService {
       quantity: options.quantity,
       audioEnabled: options.audioEnabled,
       hasReferenceImage: Boolean(options.referenceImageUrl),
+    };
+  }
+
+  private toPublicGuestTask(task: {
+    providerTaskId: string;
+    status: string;
+    providerStatus: string | null;
+    videoUrl: string | null;
+    errorMessage: string | null;
+    prompt: string | null;
+    durationMs: number;
+    resolution: string;
+  }) {
+    return {
+      taskId: task.providerTaskId,
+      status: task.status,
+      providerStatus: task.providerStatus,
+      videoUrl: task.videoUrl,
+      error: task.errorMessage,
+      guest: true,
+      persisted: true,
+      options: {
+        tier: 'GUEST',
+        prompt: task.prompt,
+        durationMs: task.durationMs,
+        resolution: task.resolution,
+        quantity: 1,
+        audioEnabled: false,
+        hasReferenceImage: false,
+      },
     };
   }
 
@@ -570,11 +700,99 @@ export class ArtService {
     });
   }
 
+  private async getAnonymousDevice(dto: AnonymousDeviceIdentity) {
+    const device = await this.prisma.devices.findFirst({
+      where: {
+        deviceId: dto.DeviceId,
+      },
+      select: {
+        id: true,
+        deviceId: true,
+        macId: true,
+        ipAddress: true,
+      },
+    });
+
+    if (!device) {
+      throw new NotFoundException('Guest device not found');
+    }
+
+    if (
+      device.macId !== dto.MacAddress ||
+      device.ipAddress !== dto.IpAddress
+    ) {
+      throw new ForbiddenException('Device details do not match');
+    }
+
+    return device;
+  }
+
+  private async markGuestTaskFailed(
+    providerTaskId: string,
+    usageId: string,
+    errorMessage: string,
+    providerStatus: string | null,
+  ) {
+    const now = new Date();
+    const updated = await this.prisma.guestArtTask.updateMany({
+      where: {
+        providerTaskId,
+        status: {
+          notIn: ['COMPLETED', 'FAILED'],
+        },
+      },
+      data: {
+        status: 'FAILED',
+        providerStatus: providerStatus ?? undefined,
+        errorMessage,
+        failedAt: now,
+      },
+    });
+
+    if (updated.count > 0) {
+      await this.releaseAnonymousAttempt(usageId);
+    }
+
+    const task = await this.prisma.guestArtTask.findUnique({
+      where: {
+        providerTaskId,
+      },
+    });
+
+    if (!task) {
+      throw new NotFoundException('Guest task not found');
+    }
+
+    return task;
+  }
+
+  private stringifyGuestTaskError(error: unknown) {
+    if (typeof error === 'string' && error.trim()) {
+      return error;
+    }
+
+    if (error instanceof Error && error.message) {
+      return error.message;
+    }
+
+    if (error == null) {
+      return 'Guest animation failed';
+    }
+
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return 'Guest animation failed';
+    }
+  }
+
   private toGuestGenerationException(error: unknown) {
     if (error instanceof SeedanceApiError) {
       if (error.code === 'ModelNotOpen') {
         const guestModel =
-          process.env.SEEDANCE_GUEST_MODEL || 'seedance-1-0-lite-i2v-250428';
+          process.env.SEEDANCE_GUEST_MODEL ||
+          process.env.SEEDANCE_MODEL ||
+          'seedance-1-0-pro-fast-251015';
 
         return new ServiceUnavailableException(
           `Guest animation model "${guestModel}" is not activated in BytePlus Ark Console.`,
