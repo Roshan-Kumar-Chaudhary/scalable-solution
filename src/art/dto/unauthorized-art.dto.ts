@@ -4,13 +4,13 @@ import { CreateArtOptionsDto } from './art-toption.dto';
 export class UnAuthorizedArtsDTO extends CreateArtOptionsDto {
   @IsString()
   @IsNotEmpty()
-  DeviceId: string;
+  DeviceId!: string;
 
   @IsString()
   @IsNotEmpty()
-  MacAddress: string;
+  MacAddress!: string;
 
   @IsString()
   @IsNotEmpty()
-  IpAddress: string;
+  IpAddress!: string;
 }
