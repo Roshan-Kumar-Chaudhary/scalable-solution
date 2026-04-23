@@ -1,2 +1,4 @@
--- RenameIndex
-ALTER INDEX "NotificationDevice_pushEnabled_productUpdatesEnabled_invalidate" RENAME TO "NotificationDevice_pushEnabled_productUpdatesEnabled_invali_idx";
+-- No-op.
+-- The NotificationDevice table and its indexes are created by the later
+-- 20260423120000_add_push_notifications migration. Running the rename here
+-- fails on databases where that later migration has not been applied yet.
