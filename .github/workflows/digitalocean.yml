@@ -179,5 +179,29 @@ jobs:
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml pull api worker
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml up -d --remove-orphans
             docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps
+
+            APP_PORT_VALUE=$(grep '^APP_PORT=' deploy/digitalocean/.env | cut -d= -f2-)
+            if [ -z "$APP_PORT_VALUE" ]; then
+              APP_PORT_VALUE=3333
+            fi
+
+            ATTEMPT=1
+            until [ "$ATTEMPT" -gt 30 ]; do
+              if curl -fsS "http://127.0.0.1:${APP_PORT_VALUE}/health" >/dev/null; then
+                echo "API health check passed on attempt $ATTEMPT"
+                break
+              fi
+
+              sleep 2
+              ATTEMPT=$((ATTEMPT + 1))
+            done
+
+            if [ "$ATTEMPT" -gt 30 ]; then
+              echo "API health check failed after deploy" >&2
+              docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml ps >&2
+              docker compose --env-file deploy/digitalocean/.env -f deploy/digitalocean/docker-compose.yml logs api --tail=200 >&2
+              exit 1
+            fi
+
             docker logout "${{ env.REGISTRY }}"
             docker image prune -a -f

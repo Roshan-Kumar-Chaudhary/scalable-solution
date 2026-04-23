@@ -8,6 +8,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     rawBody: true,
   });
+  const port = Number(process.env.PORT ?? 3333);
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -29,8 +30,8 @@ async function bootstrap() {
   const bullBoard = app.get(BullBoardModule);
   app.use(bullBoard.router);
 
-  await app.listen(process.env.PORT ?? 3333);
-  console.log(`Server running on http://localhost:${process.env.PORT ?? 3333}`);
+  await app.listen(port, '0.0.0.0');
+  console.log(`Server running on http://0.0.0.0:${port}`);
 }
 
 bootstrap();
