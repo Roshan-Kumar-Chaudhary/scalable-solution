@@ -135,6 +135,7 @@ jobs:
             cd "${{ env.REMOTE_APP_DIR }}"
 
             mkdir -p deploy/digitalocean/secrets
+            rm -rf deploy/digitalocean/secrets/firebase-key.json
 
             cat > deploy/digitalocean/.env <<'EOF'
             APP_IMAGE=${{ needs.ci.outputs.app_image }}
@@ -159,6 +160,7 @@ jobs:
             SEEDANCE_PROMPT=${{ secrets.SEEDANCE_PROMPT }}
             EOF
 
+            install -m 600 /dev/null deploy/digitalocean/secrets/firebase-key.json
             cat > deploy/digitalocean/secrets/firebase-key.json <<'EOF'
             ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
             EOF
