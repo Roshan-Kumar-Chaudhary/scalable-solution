@@ -22,7 +22,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly firebaseAdmin: FirebaseAdminService,
-  ) { }
+  ) {}
 
   async registerDevice(userId: string, dto: RegisterDeviceDto) {
     const token = dto.token.trim();
@@ -272,16 +272,16 @@ export class NotificationsService {
               },
               fcmOptions: dto.imageUrl
                 ? {
-                  imageUrl: dto.imageUrl,
-                }
+                    imageUrl: dto.imageUrl,
+                  }
                 : undefined,
             },
             webpush: dto.imageUrl
               ? {
-                notification: {
-                  image: dto.imageUrl,
-                },
-              }
+                  notification: {
+                    image: dto.imageUrl,
+                  },
+                }
               : undefined,
           });
 
@@ -347,8 +347,8 @@ export class NotificationsService {
       invalidTokenCount: invalidTokens.size,
     };
   }
-
-
+  
+  
   private assertCanSendCampaign(role: UserRole) {
     if (role !== UserRole.ADMIN && role !== UserRole.SUPPORT) {
       throw new ForbiddenException('Only admins can send product updates');
