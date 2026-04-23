@@ -6,7 +6,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { App, cert, getApps, initializeApp } from 'firebase-admin/app';
 import { Auth, DecodedIdToken, getAuth } from 'firebase-admin/auth';
-import { getMessaging, Messaging } from 'firebase-admin/messaging';
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -20,12 +19,10 @@ type FirebaseServiceAccount = {
 export class FirebaseAdminService {
   private readonly app: App;
   private readonly auth: Auth;
-  private readonly messaging: Messaging;
 
   constructor(private readonly config: ConfigService) {
     this.app = this.initializeFirebaseApp();
     this.auth = getAuth(this.app);
-    this.messaging = getMessaging(this.app);
   }
 
   async verifyGoogleIdToken(idToken: string): Promise<DecodedIdToken> {
@@ -51,10 +48,6 @@ export class FirebaseAdminService {
     }
 
     return decodedToken;
-  }
-
-  getMessagingClient(): Messaging {
-    return this.messaging;
   }
 
   private initializeFirebaseApp(): App {

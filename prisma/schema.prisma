@@ -87,13 +87,6 @@ enum ApiKeyStatus {
   REVOKED
 }
 
-enum NotificationPlatform {
-  ANDROID
-  IOS
-  WEB
-  UNKNOWN
-}
-
 //
 // Models
 //
@@ -157,8 +150,6 @@ model User {
   plan          Plan       @default(FREE)
   dailyUsed     Int        @default(0)
   dailyResetAt  DateTime   @default(now())
-  pushNotificationsEnabled Boolean @default(false)
-  productUpdatesEnabled    Boolean @default(false)
 
   // Stripe optional
   stripeCustomerId String? @unique
@@ -174,8 +165,6 @@ model User {
   auditLogs      AuditLog[]
   refreshTokens  RefreshToken[]
   galleryLikes   JobLike[]
-  notificationDevices NotificationDevice[]
-  notificationCampaignsCreated NotificationCampaign[] @relation("NotificationCampaignCreator")
 
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
@@ -183,51 +172,6 @@ model User {
 
   @@index([status])
   @@index([createdAt])
-}
-
-model NotificationDevice {
-  id                     String               @id @default(uuid())
-  userId                 String
-  fcmToken               String               @unique
-  platform               NotificationPlatform @default(UNKNOWN)
-  appVersion             String?
-  deviceModel            String?
-  pushEnabled            Boolean              @default(false)
-  productUpdatesEnabled  Boolean              @default(false)
-  lastSeenAt             DateTime             @default(now())
-  lastError              String?
-  invalidatedAt          DateTime?
-  createdAt              DateTime             @default(now())
-  updatedAt              DateTime             @updatedAt
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId, createdAt])
-  @@index([userId, invalidatedAt])
-  @@index([pushEnabled, productUpdatesEnabled, invalidatedAt])
-}
-
-model NotificationCampaign {
-  id                String   @id @default(uuid())
-  type              String
-  title             String
-  body              String
-  imageUrl          String?
-  deepLink          String?
-  data              Json?
-  sentCount         Int      @default(0)
-  failedCount       Int      @default(0)
-  invalidTokenCount Int      @default(0)
-  status            String   @default("PENDING")
-  createdByUserId   String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-
-  createdBy User? @relation("NotificationCampaignCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
-
-  @@index([type, createdAt])
-  @@index([status, createdAt])
-  @@index([createdByUserId, createdAt])
 }
 
 model ApiKey {

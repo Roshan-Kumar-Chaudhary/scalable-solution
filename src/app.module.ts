@@ -12,7 +12,6 @@ import { BullBoardModule } from './queue/bull/bullboard.module';
 import { BillingModuleModule } from './billing-module/billing-module.module';
 import { ErrorLogModule } from './error-log/error-log.module';
 import { RequestLogModule } from './request-log/request-log.module';
-import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -31,7 +30,6 @@ import { NotificationsModule } from './notifications/notifications.module';
     BillingModuleModule,
     ErrorLogModule,
     RequestLogModule,
-    NotificationsModule,
   ],
   controllers: [],
 })
