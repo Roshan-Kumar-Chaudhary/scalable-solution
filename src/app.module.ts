@@ -13,6 +13,7 @@ import { BillingModuleModule } from './billing-module/billing-module.module';
 import { ErrorLogModule } from './error-log/error-log.module';
 import { RequestLogModule } from './request-log/request-log.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { HealthController } from './health.controller';
 
 @Module({
   imports: [
@@ -33,6 +34,6 @@ import { NotificationsModule } from './notifications/notifications.module';
     RequestLogModule,
     NotificationsModule,
   ],
-  controllers: [],
+  controllers: [HealthController],
 })
 export class AppModule {}

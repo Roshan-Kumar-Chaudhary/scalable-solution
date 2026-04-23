@@ -23,6 +23,22 @@ export class RequestLogInterceptor implements NestInterceptor {
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
     const startedAt = Date.now();
+    let responseBody: unknown;
+
+    const originalJson = response.json.bind(response);
+    response.json = ((body: unknown) => {
+      responseBody = body;
+      return originalJson(body);
+    }) as Response['json'];
+
+    const originalSend = response.send.bind(response);
+    response.send = ((body: unknown) => {
+      if (responseBody === undefined) {
+        responseBody = body;
+      }
+
+      return originalSend(body);
+    }) as Response['send'];
 
     return next.handle().pipe(
       finalize(() => {
@@ -33,6 +49,7 @@ export class RequestLogInterceptor implements NestInterceptor {
           request,
           response,
           durationMs: Date.now() - startedAt,
+          responseBody,
         });
       }),
     );
