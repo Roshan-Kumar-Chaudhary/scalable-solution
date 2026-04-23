@@ -47,4 +47,5 @@ export class AuthController {
     return this.authService.logout(user.id, user.sessionId);
   }
 
+  
 }

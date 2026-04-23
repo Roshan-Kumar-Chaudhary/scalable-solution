@@ -8,6 +8,7 @@ import { FirebaseAdminService } from './firebase-admin.service';
 @Module({
     imports: [JwtModule.register({})],
     controllers: [AuthController],
-    providers: [AuthService, JwtStrategy, FirebaseAdminService]
+    providers: [AuthService, JwtStrategy, FirebaseAdminService],
+    exports: [FirebaseAdminService],
 })
 export class AuthModule {}

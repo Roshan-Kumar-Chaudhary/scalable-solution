@@ -37,6 +37,8 @@ export class UserService {
             plan: true,
             dailyUsed: true,
             dailyResetAt: true,
+            pushNotificationsEnabled: true,
+            productUpdatesEnabled: true,
             stripeCustomerId: true,
             createdAt: true,
             updatedAt: true,
