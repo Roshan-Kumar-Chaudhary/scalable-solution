@@ -132,6 +132,8 @@ export class JobsController {
     return this.jobService.listJobsofMyPublishedVideo(user.id, query.page, query.take);
   }
 
+
+  // delete failed job (only visible to the owner)
   @UseGuards(JwtGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @Delete(':id')
@@ -143,6 +145,7 @@ export class JobsController {
   }
 
 
+  //delete published job (only visible to the owner)
   @UseGuards(JwtGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @Delete('published/:id')
@@ -165,4 +168,16 @@ export class JobsController {
   async myJobs(@GetUser() user: any) {
     return this.jobService.listJobsForUser(user.id, 50);
   }
+
+  // get all the list of all publihed jobs for Admin dashboard with pagination and sorting
+  @UseGuards(JwtGuard)
+  @Get('admin/published')
+  async listPublishedJobsForAdmin(
+    @Query(new ValidationPipe({ transform: true, whitelist: true }))
+    query: ListPublishedJobsDto,
+  ) {
+    return this.jobService.listJobsofMyPublishedVideo('admin', query.page, query.take);
+  } 
+
+  
 }

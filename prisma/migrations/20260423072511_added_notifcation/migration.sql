@@ -1,0 +1,2 @@
+-- RenameIndex
+ALTER INDEX "NotificationDevice_pushEnabled_productUpdatesEnabled_invalidate" RENAME TO "NotificationDevice_pushEnabled_productUpdatesEnabled_invali_idx";

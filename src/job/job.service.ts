@@ -292,15 +292,15 @@ export class JobService {
     const assetsToDelete = [
       job.drawingFile
         ? {
-            publicId: job.drawingFile.key,
-            resourceType: 'image' as const,
-          }
+          publicId: job.drawingFile.key,
+          resourceType: 'image' as const,
+        }
         : null,
       job.outputFile
         ? {
-            publicId: job.outputFile.key,
-            resourceType: 'video' as const,
-          }
+          publicId: job.outputFile.key,
+          resourceType: 'video' as const,
+        }
         : null,
     ].filter((asset): asset is { publicId: string; resourceType: 'image' | 'video' } =>
       Boolean(asset?.publicId),
@@ -336,7 +336,7 @@ export class JobService {
   }
 
 
-    async deletePublishedJob(jobId: string, userId: string) {
+  async deletePublishedJob(jobId: string, userId: string) {
     const job = await this.prisma.job.findFirst({
       where: {
         id: jobId,
@@ -359,15 +359,15 @@ export class JobService {
     const assetsToDelete = [
       job.drawingFile
         ? {
-            publicId: job.drawingFile.key,
-            resourceType: 'image' as const,
-          }
+          publicId: job.drawingFile.key,
+          resourceType: 'image' as const,
+        }
         : null,
       job.outputFile
         ? {
-            publicId: job.outputFile.key,
-            resourceType: 'video' as const,
-          }
+          publicId: job.outputFile.key,
+          resourceType: 'video' as const,
+        }
         : null,
     ].filter((asset): asset is { publicId: string; resourceType: 'image' | 'video' } =>
       Boolean(asset?.publicId),
@@ -722,6 +722,55 @@ export class JobService {
       likeCount: job?.likeCount ?? 0,
     };
   }
+
+  // get all the list of all publihed jobs for Admin dashboard with pagination and sorting    
+  async listPublishedJobsForAdmin(page = 1, take = 50) {
+    const skip = (page - 1) * take;
+    const where: Prisma.JobWhereInput = {
+      isPublic: true,
+      sharedAt: { not: null },
+      status: JobStatus.COMPLETED,
+      outputFileId: { not: null },
+    };
+
+    const [total, jobs] = await this.prisma.$transaction([
+      this.prisma.job.count({ where }),
+      this.prisma.job.findMany({
+        where,
+        orderBy: [
+          { sharedAt: 'desc' },
+          { createdAt: 'desc' },
+        ],
+        include: {
+          drawingFile: true,
+          outputFile: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              avatarUrl: true,
+            },
+          },
+        },
+        skip,
+        take,
+      }),
+    ]);
+
+    return {
+      items: jobs.map((job) => this.mapPublicJob(job)),
+      page,
+      take,
+      total,
+
+      totalPages: total === 0 ? 0 : Math.ceil(total / take),
+
+      hasMore: skip + jobs.length < total,
+
+
+    };
+  }
+
 
   private async ensurePublicJob(jobId: string) {
     const job = await this.prisma.job.findFirst({
