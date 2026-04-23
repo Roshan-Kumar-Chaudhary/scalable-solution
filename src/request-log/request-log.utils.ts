@@ -98,7 +98,3 @@ export function toJsonMeta(
 
   return sanitizeValue(value) as Prisma.InputJsonValue;
 }
-
-export function sanitizeForLog(value: unknown) {
-  return sanitizeValue(value);
-}

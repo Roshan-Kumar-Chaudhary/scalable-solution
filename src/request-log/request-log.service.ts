@@ -1,26 +1,12 @@
-import { Injectable, MessageEvent, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, UserRole } from '@prisma/client';
 import { Request, Response } from 'express';
-import { Observable, Subject, concat, of } from 'rxjs';
-import { filter, map } from 'rxjs/operators';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ListRequestLogQueryDto } from './dto/list-request-log-query.dto';
 import { toJsonMeta } from './request-log.utils';
 
-type RequestLogStreamItem = {
-  id: string;
-  userId: string | null;
-  action: string;
-  ip: string | null;
-  userAgent: string | null;
-  meta: Prisma.JsonValue | null;
-  createdAt: Date;
-};
-
 @Injectable()
 export class RequestLogService {
-  private readonly logEvents$ = new Subject<RequestLogStreamItem>();
-
   constructor(private readonly prisma: PrismaService) {}
 
   async captureRequest(params: {
@@ -28,43 +14,30 @@ export class RequestLogService {
     request: Request;
     response: Response;
     durationMs: number;
-    responseBody?: unknown;
   }) {
-    const { user, request, response, durationMs, responseBody } = params;
-    const meta = toJsonMeta({
-      method: request.method,
-      path: request.originalUrl || request.url,
-      routePath: request.route?.path,
-      statusCode: response.statusCode,
-      durationMs,
-      params: request.params,
-      query: request.query,
-      body: request.body,
-      response: responseBody,
-    });
+    const { user, request, response, durationMs } = params;
 
     try {
-      const log = await this.prisma.auditLog.create({
+      await this.prisma.auditLog.create({
         data: {
           userId: user?.id ?? null,
           action: 'HTTP_REQUEST',
           ip: request.ip,
           userAgent: request.get('user-agent') ?? null,
-          meta,
+          meta: toJsonMeta({
+            method: request.method,
+            path: request.originalUrl || request.url,
+            routePath: request.route?.path,
+            statusCode: response.statusCode,
+            durationMs,
+            params: request.params,
+            query: request.query,
+            body: request.body,
+          }),
         },
       });
-
-      this.logEvents$.next(log);
     } catch {
-      this.logEvents$.next({
-        id: `ephemeral-${Date.now()}`,
-        userId: user?.id ?? null,
-        action: 'HTTP_REQUEST',
-        ip: request.ip ?? null,
-        userAgent: request.get('user-agent') ?? null,
-        meta: (meta ?? null) as Prisma.JsonValue | null,
-        createdAt: new Date(),
-      });
+      // Best-effort request journaling; never break the API response.
     }
   }
 
@@ -108,32 +81,6 @@ export class RequestLogService {
     }
 
     return log;
-  }
-
-  streamLogs(
-    query: ListRequestLogQueryDto,
-    viewer: { id: string; role: UserRole },
-  ): Observable<MessageEvent> {
-    return concat(
-      of<MessageEvent>({
-        type: 'connected',
-        data: {
-          status: 'connected',
-          scope:
-            viewer.role === UserRole.ADMIN || viewer.role === UserRole.SUPPORT
-              ? query.scope ?? 'own'
-              : 'own',
-          timestamp: new Date().toISOString(),
-        },
-      }),
-      this.logEvents$.pipe(
-        filter((log) => this.matchesStreamLog(log, query, viewer)),
-        map((log) => ({
-          type: 'request-log',
-          data: log,
-        })),
-      ),
-    );
   }
 
   private buildWhereInput(
@@ -198,47 +145,5 @@ export class RequestLogService {
     }
 
     return log.userId === viewer.id;
-  }
-
-  private matchesStreamLog(
-    log: RequestLogStreamItem,
-    query: ListRequestLogQueryDto,
-    viewer: { id: string; role: UserRole },
-  ) {
-    if (!this.canViewLog(log, viewer)) {
-      return false;
-    }
-
-    const meta =
-      log.meta && typeof log.meta === 'object' && !Array.isArray(log.meta)
-        ? (log.meta as Record<string, unknown>)
-        : {};
-    const method =
-      typeof meta.method === 'string' ? meta.method.toUpperCase() : '';
-    const path = typeof meta.path === 'string' ? meta.path : '';
-
-    if (query.scope !== 'all' && log.userId !== viewer.id) {
-      return false;
-    }
-
-    if (query.method && method !== query.method.toUpperCase()) {
-      return false;
-    }
-
-    if (query.path && !path.includes(query.path)) {
-      return false;
-    }
-
-    if (query.search) {
-      const normalizedSearch = query.search.toLowerCase();
-      if (
-        !method.toLowerCase().includes(normalizedSearch) &&
-        !path.toLowerCase().includes(normalizedSearch)
-      ) {
-        return false;
-      }
-    }
-
-    return true;
   }
 }
