@@ -13,6 +13,8 @@ import { Plan, Prisma, User } from '@prisma/client';
 import { CreateArtOptionsDto } from './dto/art-toption.dto';
 import { UnAuthorizedArtsDTO } from './dto/unauthorized-art.dto';
 import { GuestTaskStatusDto } from './dto/guest-task-status.dto';
+import { CreateAnimationOptionsDto } from 'src/animation/dto/create-animation-options.dto';
+import { UnauthorizedAnimationDto } from 'src/animation/dto/unauthorized-animation.dto';
 import {
   createSeedanceTask,
   getSeedanceTaskStatus,
@@ -27,6 +29,19 @@ type NormalizedCreationOptions = {
   durationMs: number;
   resolution: '480p' | '720p' | '1080p';
   quantity: 1;
+  audioEnabled: boolean;
+  referenceImageUrl?: string;
+  model: string;
+};
+
+type NormalizedAnimationOptions = {
+  tier: CreationTier;
+  prompt: string | null;
+  durationMs: number;
+  frameCount: number;
+  resolution: '480p' | '720p' | '1080p';
+  aspectRatio: '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16';
+  quantity: number;
   audioEnabled: boolean;
   referenceImageUrl?: string;
   model: string;
@@ -57,6 +72,20 @@ export class ArtService {
     '720p',
     '1080p',
   ];
+  private readonly ALLOWED_ASPECT_RATIOS = [
+    '21:9',
+    '16:9',
+    '4:3',
+    '1:1',
+    '3:4',
+    '9:16',
+  ] as const;
+  private readonly DEFAULT_ASPECT_RATIO = '16:9' as const;
+  private readonly DEFAULT_FPS = 24 as const;
+  private readonly PREMIUM_MIN_DURATION_MS = 2000;
+  private readonly PREMIUM_MAX_DURATION_MS = 12000;
+  private readonly FREE_FIXED_QUANTITY = 1;
+  private readonly PREMIUM_MAX_QUANTITY = 5;
 
   private startOfTodayUtc(): Date {
     const d = new Date();
@@ -162,6 +191,72 @@ export class ArtService {
     };
   }
 
+  getAnimationCapabilities(tier?: string) {
+    const normalizedTier = this.normalizeTier(tier);
+
+    if (normalizedTier === 'PREMIUM') {
+      return {
+        tier: normalizedTier,
+        durationsMs: {
+          min: this.PREMIUM_MIN_DURATION_MS,
+          max: this.PREMIUM_MAX_DURATION_MS,
+          step: 1000,
+        },
+        frameCount: {
+          min: this.durationMsToFrameCount(this.PREMIUM_MIN_DURATION_MS),
+          max: this.durationMsToFrameCount(this.PREMIUM_MAX_DURATION_MS),
+          fps: this.DEFAULT_FPS,
+        },
+        resolutions: this.PREMIUM_ALLOWED_RESOLUTIONS,
+        aspectRatios: this.ALLOWED_ASPECT_RATIOS,
+        audio: {
+          allowed: true,
+          minDurationMsWhenEnabled: 4000,
+        },
+        prompt: {
+          allowed: true,
+          maxLength: this.PREMIUM_PROMPT_MAX_LENGTH,
+        },
+        referenceImage: {
+          allowed: true,
+          maxCount: 1,
+        },
+        buildQuantity: {
+          min: 1,
+          max: this.PREMIUM_MAX_QUANTITY,
+        },
+      };
+    }
+
+    return {
+      tier: normalizedTier,
+      durationsMs: this.FREE_ALLOWED_DURATIONS,
+      frameCount: {
+        min: this.durationMsToFrameCount(this.FREE_ALLOWED_DURATIONS[0]),
+        max: this.durationMsToFrameCount(
+          this.FREE_ALLOWED_DURATIONS[this.FREE_ALLOWED_DURATIONS.length - 1],
+        ),
+        fps: this.DEFAULT_FPS,
+      },
+      resolutions: this.FREE_ALLOWED_RESOLUTIONS,
+      aspectRatios: this.ALLOWED_ASPECT_RATIOS,
+      audio: {
+        allowed: false,
+      },
+      prompt: {
+        allowed: true,
+        maxLength: this.FREE_PROMPT_MAX_LENGTH,
+      },
+      referenceImage: {
+        allowed: false,
+        maxCount: 0,
+      },
+      buildQuantity: {
+        fixed: this.FREE_FIXED_QUANTITY,
+      },
+    };
+  }
+
   async createArtWithMedia(
     user: Pick<User, 'id' | 'plan'>,
     dto: CreateArtOptionsDto,
@@ -234,7 +329,7 @@ export class ArtService {
             providerName: 'SEEDANCE',
             motionPreset: `custom_${options.durationMs / 1000}s`,
             durationMs: options.durationMs,
-            fps: 24,
+            fps: this.DEFAULT_FPS,
             watermark: true,
             prompt: options.prompt,
             providerMeta: {
@@ -301,6 +396,7 @@ export class ArtService {
         durationMs: options.durationMs,
         prompt: options.prompt ?? undefined,
         resolution: options.resolution,
+        aspectRatio: this.DEFAULT_ASPECT_RATIO,
         model: options.model,
         quantity: 1,
       });
@@ -327,6 +423,186 @@ export class ArtService {
         persisted: true,
         pollUrl: `/art/guest-status/${taskId}`,
         options: this.toPublicOptions(options),
+      };
+    } catch (error) {
+      await this.releaseAnonymousAttempt(reservation.usageId);
+      throw this.toGuestGenerationException(error);
+    }
+  }
+
+  async createAnimationWithMedia(
+    user: Pick<User, 'id' | 'plan'>,
+    dto: CreateAnimationOptionsDto,
+    file?: Express.Multer.File,
+    referenceFile?: Express.Multer.File,
+  ) {
+    const mediaFile = this.validateImageFile(file);
+
+    if (referenceFile) {
+      this.validateReferenceImageFile(referenceFile);
+    }
+
+    const options = this.normalizeAnimationOptions(
+      user.plan === Plan.PRO || user.plan === Plan.ENTERPRISE
+        ? 'PREMIUM'
+        : 'FREE',
+      dto,
+      Boolean(referenceFile),
+    );
+
+    const uploaded = await this.cloudinary.uploadBuffer({
+      buffer: mediaFile.buffer,
+      folder: 'drawings',
+      resource_type: 'image',
+    });
+    let uploadedReference:
+      | {
+          secureUrl: string;
+          publicId: string;
+          bytes: number;
+          format?: string;
+        }
+      | undefined;
+
+    if (referenceFile) {
+      uploadedReference = await this.cloudinary.uploadBuffer({
+        buffer: referenceFile.buffer,
+        folder: 'reference-drawings',
+        resource_type: 'image',
+      });
+      options.referenceImageUrl = uploadedReference.secureUrl;
+    }
+
+    let result: Array<{ id: string; status: string }>;
+
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        await this.enforceDailyQuota(tx as any, user.id);
+
+        const drawing = await tx.fileObject.create({
+          data: {
+            userId: user.id,
+            kind: 'DRAWING',
+            status: 'READY',
+            bucket: 'cloudinary',
+            key: uploaded.publicId,
+            url: uploaded.secureUrl,
+            mimeType: mediaFile.mimetype,
+            sizeBytes: BigInt(uploaded.bytes),
+          },
+        });
+
+        return Promise.all(
+          Array.from({ length: options.quantity }, () =>
+            tx.job.create({
+              data: {
+                userId: user.id,
+                drawingFileId: drawing.id,
+                status: 'QUEUED',
+                providerName: 'SEEDANCE',
+                motionPreset: `custom_${options.durationMs / 1000}s`,
+                durationMs: options.durationMs,
+                fps: this.DEFAULT_FPS,
+                watermark: true,
+                prompt: options.prompt,
+                providerMeta: {
+                  resolution: options.resolution,
+                  aspectRatio: options.aspectRatio,
+                  quantity: options.quantity,
+                  frameCount: options.frameCount,
+                  audioEnabled: options.audioEnabled,
+                  referenceImageUrl: options.referenceImageUrl ?? null,
+                  tier: options.tier,
+                  model: options.model,
+                } satisfies Prisma.InputJsonValue,
+              },
+              select: { id: true, status: true },
+            }),
+          ),
+        );
+      });
+    } catch (error) {
+      await this.cloudinary.destroyAsset(uploaded.publicId, 'image').catch(() => {});
+      if (uploadedReference) {
+        await this.cloudinary
+          .destroyAsset(uploadedReference.publicId, 'image')
+          .catch(() => {});
+      }
+      throw error;
+    }
+
+    await Promise.all(
+      result.map((job) =>
+        animationQueue.add(
+          'generate',
+          { jobId: job.id },
+          { attempts: 3, backoff: { type: 'exponential', delay: 5000 } },
+        ),
+      ),
+    );
+
+    return {
+      jobId: result[0]?.id ?? null,
+      status: result.every((job) => job.status === 'QUEUED')
+        ? 'QUEUED'
+        : result[0]?.status ?? 'QUEUED',
+      jobs: result.map((job) => ({
+        jobId: job.id,
+        status: job.status,
+      })),
+      quantity: result.length,
+      options: this.toPublicAnimationOptions(options),
+    };
+  }
+
+  async createGuestAnimation(
+    file: Express.Multer.File | undefined,
+    dto: UnauthorizedAnimationDto,
+    referenceFile?: Express.Multer.File,
+  ) {
+    const mediaFile = this.validateImageFile(file);
+    if (referenceFile) {
+      throw new BadRequestException(
+        'Reference image is only available for premium users',
+      );
+    }
+
+    const options = this.normalizeAnimationOptions('GUEST', dto, false);
+    const reservation = await this.reserveAnonymousAttempt(dto);
+
+    try {
+      const taskId = await createSeedanceTask({
+        imageUrl: this.buildDataUrl(mediaFile),
+        durationMs: options.durationMs,
+        prompt: options.prompt ?? undefined,
+        resolution: options.resolution,
+        aspectRatio: options.aspectRatio,
+        model: options.model,
+        quantity: 1,
+      });
+
+      await this.prisma.guestArtTask.create({
+        data: {
+          providerTaskId: taskId,
+          deviceId: reservation.deviceId,
+          featureUsageId: reservation.usageId,
+          prompt: options.prompt,
+          durationMs: options.durationMs,
+          resolution: options.resolution,
+          model: options.model,
+          status: 'PROCESSING',
+          providerStatus: 'SUBMITTED',
+        },
+      });
+
+      return {
+        taskId,
+        status: 'PROCESSING',
+        videoUrl: null,
+        guest: true,
+        persisted: true,
+        pollUrl: `/animation/guest-status/${taskId}`,
+        options: this.toPublicAnimationOptions(options),
       };
     } catch (error) {
       await this.releaseAnonymousAttempt(reservation.usageId);
@@ -523,6 +799,92 @@ export class ArtService {
     };
   }
 
+  private normalizeAnimationOptions(
+    tier: CreationTier,
+    dto: CreateAnimationOptionsDto,
+    hasReferenceImage: boolean,
+  ): NormalizedAnimationOptions {
+    const isPremium = tier === 'PREMIUM';
+    const promptMaxLength = isPremium
+      ? this.PREMIUM_PROMPT_MAX_LENGTH
+      : this.FREE_PROMPT_MAX_LENGTH;
+    const prompt = dto.prompt?.trim() ? dto.prompt.trim() : null;
+
+    if (prompt && prompt.length > promptMaxLength) {
+      throw new BadRequestException(
+        `Prompt must be ${promptMaxLength} characters or less for ${isPremium ? 'premium' : 'free'} users`,
+      );
+    }
+
+    const durationMs = this.resolveAnimationDurationMs(dto, isPremium);
+
+    const resolution = dto.resolution ?? '480p';
+    const allowedResolutions = isPremium
+      ? this.PREMIUM_ALLOWED_RESOLUTIONS
+      : this.FREE_ALLOWED_RESOLUTIONS;
+
+    if (!allowedResolutions.includes(resolution)) {
+      throw new BadRequestException(
+        `Allowed resolutions for ${isPremium ? 'premium' : 'free'} users are ${allowedResolutions.join(', ')}`,
+      );
+    }
+
+    const aspectRatio = dto.aspectRatio ?? this.DEFAULT_ASPECT_RATIO;
+    if (!this.ALLOWED_ASPECT_RATIOS.includes(aspectRatio)) {
+      throw new BadRequestException(
+        `Allowed aspect ratios are ${this.ALLOWED_ASPECT_RATIOS.join(', ')}`,
+      );
+    }
+
+    const quantity = dto.quantity ?? 1;
+    if (!isPremium && quantity !== this.FREE_FIXED_QUANTITY) {
+      throw new BadRequestException(
+        'Multiple video builds are only available for premium users',
+      );
+    }
+
+    if (isPremium && (quantity < 1 || quantity > this.PREMIUM_MAX_QUANTITY)) {
+      throw new BadRequestException(
+        `Premium users can request between 1 and ${this.PREMIUM_MAX_QUANTITY} videos`,
+      );
+    }
+
+    const audioEnabled = dto.audioEnabled ?? false;
+    if (!isPremium && audioEnabled) {
+      throw new BadRequestException(
+        'Audio is only available for premium users',
+      );
+    }
+
+    if (audioEnabled && durationMs < 4000) {
+      throw new BadRequestException(
+        'Audio-enabled videos must be at least 4 seconds long',
+      );
+    }
+
+    if (!isPremium && hasReferenceImage) {
+      throw new BadRequestException(
+        'Reference image is only available for premium users',
+      );
+    }
+
+    return {
+      tier,
+      prompt,
+      durationMs,
+      frameCount: this.durationMsToFrameCount(durationMs),
+      resolution,
+      aspectRatio,
+      quantity,
+      audioEnabled,
+      model: this.resolveModel({
+        tier,
+        audioEnabled,
+        hasReferenceImage,
+      }),
+    };
+  }
+
   private resolveModel(params: {
     tier: CreationTier;
     audioEnabled: boolean;
@@ -558,6 +920,20 @@ export class ArtService {
       prompt: options.prompt,
       durationMs: options.durationMs,
       resolution: options.resolution,
+      quantity: options.quantity,
+      audioEnabled: options.audioEnabled,
+      hasReferenceImage: Boolean(options.referenceImageUrl),
+    };
+  }
+
+  private toPublicAnimationOptions(options: NormalizedAnimationOptions) {
+    return {
+      tier: options.tier,
+      prompt: options.prompt,
+      durationMs: options.durationMs,
+      frameCount: options.frameCount,
+      resolution: options.resolution,
+      aspectRatio: options.aspectRatio,
       quantity: options.quantity,
       audioEnabled: options.audioEnabled,
       hasReferenceImage: Boolean(options.referenceImageUrl),
@@ -764,6 +1140,60 @@ export class ArtService {
     }
 
     return task;
+  }
+
+  private resolveAnimationDurationMs(
+    dto: CreateAnimationOptionsDto,
+    isPremium: boolean,
+  ): number {
+    const durationInputs = [
+      dto.durationMs !== undefined,
+      dto.durationSeconds !== undefined,
+      dto.frameCount !== undefined,
+    ].filter(Boolean).length;
+
+    if (durationInputs > 1) {
+      throw new BadRequestException(
+        'Provide only one of durationMs, durationSeconds, or frameCount',
+      );
+    }
+
+    let durationMs =
+      dto.durationMs ??
+      (dto.durationSeconds !== undefined
+        ? Math.round(dto.durationSeconds * 1000)
+        : dto.frameCount !== undefined
+          ? Math.round((dto.frameCount / this.DEFAULT_FPS) * 1000)
+          : undefined);
+
+    if (durationMs === undefined) {
+      durationMs = isPremium ? 5000 : 3000;
+    }
+
+    if (isPremium) {
+      if (
+        durationMs < this.PREMIUM_MIN_DURATION_MS ||
+        durationMs > this.PREMIUM_MAX_DURATION_MS
+      ) {
+        throw new BadRequestException(
+          `Allowed durations for premium users are between ${this.PREMIUM_MIN_DURATION_MS / 1000}s and ${this.PREMIUM_MAX_DURATION_MS / 1000}s`,
+        );
+      }
+
+      return durationMs;
+    }
+
+    if (!this.FREE_ALLOWED_DURATIONS.includes(durationMs)) {
+      throw new BadRequestException(
+        `Allowed durations for free users are ${this.FREE_ALLOWED_DURATIONS.map((value) => `${value / 1000}s`).join(', ')}`,
+      );
+    }
+
+    return durationMs;
+  }
+
+  private durationMsToFrameCount(durationMs: number) {
+    return Math.max(1, Math.round((durationMs / 1000) * this.DEFAULT_FPS));
   }
 
   private stringifyGuestTaskError(error: unknown) {

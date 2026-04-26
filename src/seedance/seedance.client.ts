@@ -86,6 +86,7 @@ function buildPromptText(params: {
   prompt: string;
   durationMs: number;
   resolution: '480p' | '720p' | '1080p';
+  aspectRatio: '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16';
 }) {
   const durationSeconds = Math.max(
     2,
@@ -93,7 +94,7 @@ function buildPromptText(params: {
   );
 
   const trimmedPrompt = params.prompt.trim();
-  return `${trimmedPrompt} --resolution ${params.resolution} --duration ${durationSeconds} --camerafixed false`;
+  return `${trimmedPrompt} --resolution ${params.resolution} --ratio ${params.aspectRatio} --duration ${durationSeconds} --camerafixed false`;
 }
 
 function resolvePrompt(prompt?: string) {
@@ -110,6 +111,7 @@ export async function createSeedanceTask(params: {
   durationMs: number;
   prompt?: string;
   resolution: '480p' | '720p' | '1080p';
+  aspectRatio: '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16';
   quantity: 1;
   referenceImageUrl?: string;
 }) {
@@ -120,6 +122,7 @@ export async function createSeedanceTask(params: {
         prompt: resolvePrompt(params.prompt),
         durationMs: params.durationMs,
         resolution: params.resolution,
+        aspectRatio: params.aspectRatio,
       }),
     },
     {
@@ -261,6 +264,7 @@ export async function callSeedance(params: {
   prompt?: string;
   model?: string;
   resolution?: '480p' | '720p' | '1080p';
+  aspectRatio?: '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16';
   quantity?: number;
   audioEnabled?: boolean;
   referenceImageUrl?: string;
@@ -271,6 +275,7 @@ export async function callSeedance(params: {
     durationMs: params.durationMs,
     prompt: params.prompt,
     resolution: params.resolution || '480p',
+    aspectRatio: params.aspectRatio || '16:9',
     quantity: 1,
     referenceImageUrl: params.referenceImageUrl,
   });
