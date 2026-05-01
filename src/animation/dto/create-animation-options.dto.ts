@@ -101,7 +101,7 @@ function parseAspectRatio(value: unknown) {
 export class CreateAnimationOptionsDto {
   @IsOptional()
   @IsString()
-  @MaxLength(1000)
+  @MaxLength(7000)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   prompt?: string;
 
