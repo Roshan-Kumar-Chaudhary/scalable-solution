@@ -61,7 +61,7 @@ export class ArtService {
 
   private readonly DAILY_FREE_LIMIT = 3;
   private readonly FREE_PROMPT_MAX_LENGTH = 160;
-  private readonly PREMIUM_PROMPT_MAX_LENGTH = 1000;
+  private readonly PREMIUM_PROMPT_MAX_LENGTH = 7000;
   private readonly FREE_ALLOWED_DURATIONS = [3000, 4000];
   private readonly PREMIUM_ALLOWED_DURATIONS = [3000, 4000, 5000, 6000];
   private readonly FREE_ALLOWED_RESOLUTIONS: Array<'480p'> = ['480p'];
