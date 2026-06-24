@@ -27,6 +27,9 @@ async function bootstrap() {
     express.raw({ type: 'application/json' }),
   );
 
+
+// hello world
+
   const bullBoard = app.get(BullBoardModule);
   app.use(bullBoard.router);
 
