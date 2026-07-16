@@ -91,7 +91,6 @@ jobs:
           username: ${{ secrets.DIGITALOCEAN_USER }}
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
-          fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
           command_timeout: 35m
           script: |
             set -eu
@@ -104,7 +103,6 @@ jobs:
           username: ${{ secrets.DIGITALOCEAN_USER }}
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
-          fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
           source: "deploy/digitalocean/docker-compose.yml"
           target: ${{ env.REMOTE_APP_DIR }}
           overwrite: true
@@ -117,7 +115,6 @@ jobs:
           username: ${{ secrets.DIGITALOCEAN_USER }}
           key: ${{ secrets.DIGITALOCEAN_SSH_KEY }}
           port: ${{ secrets.DIGITALOCEAN_SSH_PORT || '22' }}
-          fingerprint: ${{ secrets.DIGITALOCEAN_HOST_FINGERPRINT }}
           command_timeout: 35m
           script: |
             set -eu
