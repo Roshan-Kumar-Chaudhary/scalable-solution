@@ -20,7 +20,7 @@ import { GuestTaskStatusDto } from './dto/guest-task-status.dto';
 
 @Controller('art')
 export class ArtController {
-  constructor(private readonly artService: ArtService) {}
+  constructor(private readonly artService: ArtService) { }
 
   @Public()
   @Get('capabilities')
@@ -68,5 +68,11 @@ export class ArtController {
   @Get('guest-status/:taskId')
   async getGuestStatus(@Param('taskId') taskId: string, @Query() dto: GuestTaskStatusDto) {
     return this.artService.getGuestTaskStatus(taskId, dto);
+  }
+
+
+  @Get('guest-quota')
+  async getGuestQuota(@Query() dto: GuestTaskStatusDto) {
+    return this.artService.getGuestQuota(dto);
   }
 }

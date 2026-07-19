@@ -57,7 +57,7 @@ export class ArtService {
   constructor(
     private prisma: PrismaService,
     private cloudinary: CloudinaryService,
-  ) {}
+  ) { }
 
   private readonly DAILY_FREE_LIMIT = 3;
   private readonly FREE_PROMPT_MAX_LENGTH = 160;
@@ -68,10 +68,10 @@ export class ArtService {
   private readonly PREMIUM_ALLOWED_RESOLUTIONS: Array<
     '480p' | '720p' | '1080p'
   > = [
-    '480p',
-    '720p',
-    '1080p',
-  ];
+      '480p',
+      '720p',
+      '1080p',
+    ];
   private readonly ALLOWED_ASPECT_RATIOS = [
     '21:9',
     '16:9',
@@ -285,11 +285,11 @@ export class ArtService {
     });
     let uploadedReference:
       | {
-          secureUrl: string;
-          publicId: string;
-          bytes: number;
-          format?: string;
-        }
+        secureUrl: string;
+        publicId: string;
+        bytes: number;
+        format?: string;
+      }
       | undefined;
 
     if (referenceFile) {
@@ -457,11 +457,11 @@ export class ArtService {
     });
     let uploadedReference:
       | {
-          secureUrl: string;
-          publicId: string;
-          bytes: number;
-          format?: string;
-        }
+        secureUrl: string;
+        publicId: string;
+        bytes: number;
+        format?: string;
+      }
       | undefined;
 
     if (referenceFile) {
@@ -522,11 +522,11 @@ export class ArtService {
         );
       });
     } catch (error) {
-      await this.cloudinary.destroyAsset(uploaded.publicId, 'image').catch(() => {});
+      await this.cloudinary.destroyAsset(uploaded.publicId, 'image').catch(() => { });
       if (uploadedReference) {
         await this.cloudinary
           .destroyAsset(uploadedReference.publicId, 'image')
-          .catch(() => {});
+          .catch(() => { });
       }
       throw error;
     }
@@ -667,16 +667,67 @@ export class ArtService {
     const updated =
       snapshot.providerStatus && snapshot.providerStatus !== task.providerStatus
         ? await this.prisma.guestArtTask.update({
-            where: {
-              providerTaskId: task.providerTaskId,
-            },
-            data: {
-              providerStatus: snapshot.providerStatus,
-            },
-          })
+          where: {
+            providerTaskId: task.providerTaskId,
+          },
+          data: {
+            providerStatus: snapshot.providerStatus,
+          },
+        })
         : task;
 
     return this.toPublicGuestTask(updated);
+  }
+
+  async getGuestQuota(dto: AnonymousDeviceIdentity) {
+    const GUEST_LIMIT = 1;
+
+    const device = await this.prisma.devices.findFirst({
+      where: { deviceId: dto.DeviceId },
+      select: { id: true, macId: true, ipAddress: true },
+    });
+
+    // Unknown device = a guest who hasn't attempted a creation yet.
+    // Don't create a row just for a quota check — rows are only ever
+    // created inside reserveAnonymousAttempt, at actual creation time.
+    if (!device) {
+      return {
+        limit: GUEST_LIMIT,
+        used: 0,
+        remaining: GUEST_LIMIT,
+        canCreate: true,
+      };
+    }
+
+    // Same identity check as getAnonymousDevice — don't leak another
+    // device's usage to a mismatched mac/ip claiming its deviceId.
+    if (device.macId !== dto.MacAddress || device.ipAddress !== dto.IpAddress) {
+      throw new ForbiddenException('Device details do not match');
+    }
+
+    const usage = await this.prisma.featureUsage.findFirst({
+      where: { device_id: device.id },
+      select: { art: true, limit: true },
+    });
+
+    // Device exists (e.g. seen before) but has no usage row yet.
+    if (!usage) {
+      return {
+        limit: GUEST_LIMIT,
+        used: 0,
+        remaining: GUEST_LIMIT,
+        canCreate: true,
+      };
+    }
+
+    const remaining = Math.max(0, usage.limit - usage.art);
+
+    return {
+      limit: usage.limit,
+      used: usage.art,
+      remaining,
+      canCreate: remaining > 0,
+    };
   }
 
   private validateImageFile(file?: Express.Multer.File): Express.Multer.File {
