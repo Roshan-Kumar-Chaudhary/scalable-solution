@@ -155,6 +155,10 @@ jobs:
             SEEDANCE_MODEL=${{ secrets.SEEDANCE_MODEL }}
             SEEDANCE_GUEST_MODEL=${{ secrets.SEEDANCE_GUEST_MODEL }}
             SEEDANCE_PROMPT=${{ secrets.SEEDANCE_PROMPT }}
+            RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}
+            RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL }}
+            RESEND_FROM_NAME=${{ secrets.RESEND_FROM_NAME }}
+            FRONTEND_URL=${{ secrets.FRONTEND_URL }}
             EOF
 
             install -m 600 /dev/null deploy/digitalocean/secrets/firebase-key.json
