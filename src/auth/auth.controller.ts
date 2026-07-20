@@ -7,7 +7,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { AuthDto, GoogleAuthDto } from './dto';
+import { AuthDto, ForgotPasswordDto, GoogleAuthDto, ResetPasswordDto } from './dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { GetUser } from './decorator';
 import { JwtGuard } from './guard';
@@ -47,5 +47,18 @@ export class AuthController {
     return this.authService.logout(user.id, user.sessionId);
   }
 
-  
+  // Public on purpose — a user who forgot their password cannot be logged in.
+  @HttpCode(HttpStatus.OK)
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  // Also public — the reset token itself is the credential here, not a JWT.
+  @HttpCode(HttpStatus.OK)
+  @Post('reset-password')
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.token, dto.newPassword);
+  }
+
 }

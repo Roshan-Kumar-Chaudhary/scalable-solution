@@ -3,10 +3,10 @@ import { IsEmail, isNotEmpty, IsNotEmpty, IsString, isString, MinLength } from "
 export class AuthDto {
     @IsEmail()
     @IsNotEmpty()
-    email: string;
+    email!: string;
 
     @IsString()
     @IsNotEmpty()
     @MinLength(6)
-    password:string; 
+    password!: string; 
 }

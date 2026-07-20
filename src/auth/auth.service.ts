@@ -1,10 +1,11 @@
 import {
   ConflictException,
+  BadRequestException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import * as argon from 'argon2';
 import { UserRole, UserStatus } from '@prisma/client';
@@ -14,6 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { FirebaseAdminService } from './firebase-admin.service';
 import { AuthDto, GoogleAuthDto } from './dto';
+import { EmailService } from 'src/email/email.service';
 
 type AuthTokens = {
   access_token: string;
@@ -34,7 +36,9 @@ export class AuthService {
     private jwt: JwtService,
     private config: ConfigService,
     private firebaseAdmin: FirebaseAdminService,
-  ) {}
+    private emailService: EmailService, // add this
+
+  ) { }
 
   async signup(dto: AuthDto): Promise<AuthTokens> {
     const email = dto.email.trim().toLowerCase();
@@ -208,6 +212,113 @@ export class AuthService {
       message: 'Logged out successfully',
     };
   }
+
+
+  // forgot password functionality
+  private readonly RESET_TOKEN_TTL_MINUTES = 3;
+
+  async forgotPassword(rawEmail: string): Promise<{ message: string }> {
+    const email = rawEmail.trim().toLowerCase();
+    const genericResponse = {
+      message:
+        'If an account exists for that email, a password reset link has been sent.',
+    };
+
+    const user = await this.prisma.user.findUnique({ where: { email } });
+
+    // Always return the same generic message whether or not the user
+    // exists — otherwise this endpoint becomes a way to check which
+    // emails are registered (user enumeration).
+    if (!user || user.status !== UserStatus.ACTIVE) {
+      return genericResponse;
+    }
+
+    // Google-only accounts have no passwordHash to reset.
+    if (!user.passwordHash) {
+      return genericResponse;
+    }
+
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = this.hashResetToken(rawToken);
+    const expiresAt = new Date(
+      Date.now() + this.RESET_TOKEN_TTL_MINUTES * 60 * 1000,
+    );
+
+    // Invalidate any previously issued reset links for this user.
+    await this.prisma.passwordResetToken.deleteMany({
+      where: { userId: user.id, usedAt: null },
+    });
+
+    await this.prisma.passwordResetToken.create({
+      data: { userId: user.id, tokenHash, expiresAt },
+    });
+
+    await this.sendPasswordResetEmail(user.email, rawToken);
+
+    return genericResponse;
+  }
+
+
+  async resetPassword(
+    rawToken: string,
+    newPassword: string,
+  ): Promise<{ message: string }> {
+    const tokenHash = this.hashResetToken(rawToken);
+
+    const resetToken = await this.prisma.passwordResetToken.findFirst({
+      where: {
+        tokenHash,
+        usedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+    });
+
+    if (!resetToken) {
+      throw new BadRequestException('Invalid or expired reset link');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: resetToken.userId },
+    });
+
+    if (!user || user.status !== UserStatus.ACTIVE) {
+      throw new BadRequestException('Invalid or expired reset link');
+    }
+
+    const passwordHash = await argon.hash(newPassword);
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash },
+      }),
+      this.prisma.passwordResetToken.update({
+        where: { id: resetToken.id },
+        data: { usedAt: new Date() },
+      }),
+      // Force re-login everywhere after a password reset.
+      this.prisma.userSession.deleteMany({ where: { userId: user.id } }),
+    ]);
+
+    return { message: 'Password has been reset successfully.' };
+  }
+
+  private hashResetToken(rawToken: string): string {
+    // sha256 is fine here (not argon/bcrypt): this hashes a high-entropy
+    // random token for fast equality lookup, not a low-entropy password.
+    return createHash('sha256').update(rawToken).digest('hex');
+  }
+
+
+  private async sendPasswordResetEmail(
+    email: string,
+    rawToken: string,
+  ): Promise<void> {
+    const resetUrl = `${this.config.getOrThrow<string>('FRONTEND_URL')}/reset-password?token=${rawToken}`;
+    await this.emailService.sendPasswordResetEmail(email, resetUrl);
+  }
+
+
   private async findLegacySessionFromToken(
     userId: string,
     refreshToken: string,

@@ -15,6 +15,7 @@ import { RequestLogModule } from './request-log/request-log.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { HealthController } from './health.controller';
 import { HealthModule } from './health/health.module';
+import { EmailModule } from './email/email.module';
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { HealthModule } from './health/health.module';
     RequestLogModule,
     NotificationsModule,
     HealthModule,
+    EmailModule,
   ],
   controllers: [HealthController],
 })

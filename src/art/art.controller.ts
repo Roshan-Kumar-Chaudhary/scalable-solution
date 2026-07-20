@@ -75,4 +75,7 @@ export class ArtController {
   async getGuestQuota(@Query() dto: GuestTaskStatusDto) {
     return this.artService.getGuestQuota(dto);
   }
+
+  
+
 }
