@@ -9,6 +9,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { GetUser, Public } from 'src/auth/decorator';
 import { JwtGuard } from 'src/auth/guard/jwt.guard';
 import { ArtUploadInterceptor } from 'src/common/art-upload.interceptors';
@@ -49,6 +50,8 @@ export class ArtController {
   }
 
   @Post(['guest-create', 'anauthorized-create'])
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @UseInterceptors(ArtUploadInterceptor())
   async UnAuthorizedcreate(
     @UploadedFiles()
@@ -66,12 +69,16 @@ export class ArtController {
   }
 
   @Get('guest-status/:taskId')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async getGuestStatus(@Param('taskId') taskId: string, @Query() dto: GuestTaskStatusDto) {
     return this.artService.getGuestTaskStatus(taskId, dto);
   }
 
 
   @Get('guest-quota')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async getGuestQuota(@Query() dto: GuestTaskStatusDto) {
     return this.artService.getGuestQuota(dto);
   }

@@ -28,4 +28,5 @@ export class UserController {
         const user = req.user as { id: string };
         return this.userService.updateMe(user.id, dto);
     }
+
 }

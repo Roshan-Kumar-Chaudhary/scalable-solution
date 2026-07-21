@@ -169,6 +169,7 @@ export class JobsController {
     return this.jobService.listJobsForUser(user.id, 50);
   }
 
+  
   // get all the list of all publihed jobs for Admin dashboard with pagination and sorting
   @UseGuards(JwtGuard)
   @Get('admin/published')

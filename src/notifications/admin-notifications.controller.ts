@@ -17,4 +17,6 @@ export class AdminNotificationsController {
   ) {
     return this.notificationsService.sendProductUpdate(user, dto);
   }
+
+  
 }

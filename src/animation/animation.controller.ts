@@ -9,6 +9,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { User } from '@prisma/client';
 import { GetUser, Public } from 'src/auth/decorator';
 import { JwtGuard } from 'src/auth/guard/jwt.guard';
@@ -49,6 +50,8 @@ export class AnimationController {
   }
 
   @Post(['guest-create', 'anauthorized-create'])
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   @UseInterceptors(ArtUploadInterceptor())
   async createGuest(
     @UploadedFiles()
@@ -66,6 +69,8 @@ export class AnimationController {
   }
 
   @Get('guest-status/:taskId')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async getGuestStatus(@Param('taskId') taskId: string, @Query() dto: GuestTaskStatusDto) {
     return this.artService.getGuestTaskStatus(taskId, dto);
   }

@@ -5,7 +5,7 @@ import { UpdateProfileDto } from 'src/auth/dto/update-profile.dto';
 
 @Injectable()
 export class UserService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   async getMe(userId: string, sessionId: string) {
     const publishedJobWhere: Prisma.JobWhereInput = {

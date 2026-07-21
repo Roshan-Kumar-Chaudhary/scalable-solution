@@ -159,6 +159,8 @@ jobs:
             RESEND_FROM_EMAIL=${{ secrets.RESEND_FROM_EMAIL }}
             RESEND_FROM_NAME=${{ secrets.RESEND_FROM_NAME }}
             FRONTEND_URL=${{ secrets.FRONTEND_URL }}
+            BULL_BOARD_USERNAME=${{ secrets.BULL_BOARD_USERNAME }}
+            BULL_BOARD_PASSWORD=${{ secrets.BULL_BOARD_PASSWORD }}
             EOF
 
             install -m 600 /dev/null deploy/digitalocean/secrets/firebase-key.json
